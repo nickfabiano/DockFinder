@@ -45,12 +45,24 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  DockRiderUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - DockRiderUITests
+    dependencies:
+      - target: DockRider
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   DockRider:
     build:
       targets:
         DockRider: all
         DockRiderTests: [test]
+        DockRiderUITests: [test]
     test:
       targets:
         - DockRiderTests
+        - DockRiderUITests

@@ -73,9 +73,13 @@ final class RideSession {
     @ObservationIgnored private var announcedNoDock = false
     @ObservationIgnored private var lastStatusAt = Date.distantPast
     @ObservationIgnored private var lastAnnouncedCount: Int?
-    @ObservationIgnored private var isRouting = false
+    /// Bumped on every route request so a slow, outdated request can't overwrite a newer one.
+    @ObservationIgnored private var routeRequest = 0
+    @ObservationIgnored private var rideStartedAt = Date.distantPast
 
     static let arrivalMeters: CLLocationDistance = 30
+    /// A forgotten ride ends itself so GPS doesn't run all day in the background.
+    static let maxRideSeconds: TimeInterval = 3 * 60 * 60
 
     private enum PromptOutcome {
         case accepted
@@ -137,6 +141,7 @@ final class RideSession {
         watchedFullIds = []
         announcedNoDock = false
         lastAnnouncedCount = nil
+        rideStartedAt = Date()
         location.startRide()
 
         await refreshDocks()
@@ -167,6 +172,11 @@ final class RideSession {
                     ?? DockSelector.normalRefreshSeconds
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
                 guard let self, !Task.isCancelled, self.phase == .riding else { return }
+                if Date().timeIntervalSince(self.rideStartedAt) > Self.maxRideSeconds {
+                    await self.voice.say("This ride has been going for 3 hours, so I'm ending it to save your battery.")
+                    self.endRide()
+                    return
+                }
                 await self.refreshDocks()
                 await self.evaluateDocks()
                 await self.speakStatusIfDue()
@@ -397,9 +407,9 @@ final class RideSession {
     }
 
     private func calculateRoute() async {
-        guard let target, !isRouting else { return }
-        isRouting = true
-        defer { isRouting = false }
+        guard let target else { return }
+        routeRequest += 1
+        let request = routeRequest
         guard let origin = await location.currentLocation() else {
             errorMessage = "Waiting for your location."
             return
@@ -407,11 +417,14 @@ final class RideSession {
         do {
             let dock = CLLocationCoordinate2D(latitude: target.coordinate.latitude, longitude: target.coordinate.longitude)
             let newRoute = try await navigator.calculate(from: origin.coordinate, to: dock)
-            guard self.target?.id == target.id else { return } // target changed while calculating
+            // A newer request (for example after switching docks) owns the route now.
+            guard request == routeRequest, self.target?.id == target.id else { return }
             navigator.start(newRoute)
             route = newRoute
         } catch {
-            errorMessage = "Couldn't get directions to \(target.name)."
+            if request == routeRequest {
+                errorMessage = "Couldn't get directions to \(target.name)."
+            }
         }
     }
 
