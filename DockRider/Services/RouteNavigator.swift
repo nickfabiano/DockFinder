@@ -23,11 +23,14 @@ final class RouteNavigator {
 
     /// Bike directions when Apple Maps has them, otherwise walking directions as a fallback.
     func calculate(from origin: CLLocationCoordinate2D, to destination: CLLocationCoordinate2D) async throws -> MKRoute {
+        #if compiler(>=6.2) // `.cycling` is only in the iOS 26 SDK (Xcode 26) and later
         do {
             return try await directions(from: origin, to: destination, transport: .cycling)
         } catch {
-            return try await directions(from: origin, to: destination, transport: .walking)
+            // No bike route here; fall back to walking directions below.
         }
+        #endif
+        return try await directions(from: origin, to: destination, transport: .walking)
     }
 
     func start(_ route: MKRoute) {
