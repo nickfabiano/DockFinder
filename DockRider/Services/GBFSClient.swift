@@ -1,11 +1,24 @@
 import Foundation
 
 /// Fetches Citi Bike's public GBFS feeds. No API key needed.
-struct GBFSClient {
+///
+/// Each feed is about 1 MB (the server doesn't compress it) and changes about once a minute, so repeat
+/// checks ask for it only if it changed (ETag) and reuse the last copy when the answer is "not modified".
+actor GBFSClient {
     static let stationInformationURL = URL(string: "https://gbfs.lyft.com/gbfs/2.3/bkn/en/station_information.json")!
     static let stationStatusURL = URL(string: "https://gbfs.lyft.com/gbfs/2.3/bkn/en/station_status.json")!
 
-    var session: URLSession = .shared
+    /// The last copy of each feed stands in for a disk cache, so skip URLCache entirely.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    private var lastCopy: [URL: (etag: String, value: Any)] = [:]
+    /// Totals since launch, for tests.
+    private(set) var bytesDownloaded = 0
+    private(set) var notModifiedCount = 0
 
     struct Snapshot {
         let docks: [Dock]
@@ -28,11 +41,25 @@ struct GBFSClient {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 15
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        let previous = lastCopy[url]
+        if let previous {
+            request.setValue(previous.etag, forHTTPHeaderField: "If-None-Match")
+        }
+        let (data, response) = try await Self.session.data(for: request)
+        bytesDownloaded += data.count
+        let http = response as? HTTPURLResponse
+        if http?.statusCode == 304, let value = previous?.value as? T {
+            notModifiedCount += 1
+            return value
+        }
+        if let http, !(200..<300).contains(http.statusCode) {
             throw URLError(.badServerResponse)
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        let value = try JSONDecoder().decode(T.self, from: data)
+        if let etag = http?.value(forHTTPHeaderField: "ETag") {
+            lastCopy[url] = (etag, value)
+        }
+        return value
     }
 }
 

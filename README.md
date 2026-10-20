@@ -75,5 +75,8 @@ Dock data comes from Citi Bike's public GBFS feed
 - **AirPods.** While the app listens for "yes"/"no" it uses the AirPods mic, which briefly lowers music quality
   for those few seconds. Without headphones it uses the phone speaker and mic.
 - **Battery.** Continuous GPS plus a feed check every 10–30 seconds uses roughly what a navigation app does.
+- **Mobile data.** Citi Bike publishes every dock in the city as one 1 MB file that changes about once a
+  minute. The app only downloads it when it has changed, so a ride uses about 1 MB a minute
+  (roughly 20 MB for a 20-minute ride).
 - Android or a cross-platform version (e.g. React Native) is possible; the dock rules in `Core/` are the part
   that would carry over.

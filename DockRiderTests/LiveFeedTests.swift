@@ -41,4 +41,30 @@ final class LiveFeedTests: XCTestCase {
         XCTAssertLessThan(pick.walkMeters, DockSelector.fallbackRadiusMeters)
         XCTAssertTrue(pick.dock.acceptsReturns)
     }
+
+    /// The feed changes about once a minute, so back-to-back checks should get "not modified"
+    /// and cost almost no data instead of another megabyte.
+    func testRepeatChecksSkipUnchangedData() async throws {
+        let client = GBFSClient()
+        let first: [StationStatus]
+        do {
+            first = try await client.stationStatus().stations
+        } catch let error as URLError {
+            throw XCTSkip("Citi Bike feed unreachable: \(error.localizedDescription)")
+        }
+        let firstBytes = await client.bytesDownloaded
+
+        // Two repeats, in case the feed happens to change between the first two checks.
+        var repeats: [[StationStatus]] = []
+        for _ in 0..<2 {
+            repeats.append(try await client.stationStatus().stations)
+        }
+        let repeatBytes = await client.bytesDownloaded - firstBytes
+        let notModified = await client.notModifiedCount
+        print("Repeat check: first check \(firstBytes) bytes, next 2 checks \(repeatBytes) bytes, \(notModified) not modified")
+
+        XCTAssertGreaterThanOrEqual(notModified, 1, "an unchanged feed should come back as not modified")
+        XCTAssertLessThan(repeatBytes, firstBytes * 2, "unchanged checks shouldn't download the feed again")
+        XCTAssertTrue(repeats.allSatisfy { $0.count > first.count / 2 }, "a not-modified check still returns every dock")
+    }
 }
