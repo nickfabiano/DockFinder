@@ -1,0 +1,63 @@
+import Foundation
+
+/// Fetches Citi Bike's public GBFS feeds. No API key needed.
+struct GBFSClient {
+    static let stationInformationURL = URL(string: "https://gbfs.lyft.com/gbfs/2.3/bkn/en/station_information.json")!
+    static let stationStatusURL = URL(string: "https://gbfs.lyft.com/gbfs/2.3/bkn/en/station_status.json")!
+
+    var session: URLSession = .shared
+
+    struct Snapshot {
+        let docks: [Dock]
+        /// How long the feed says this data stays fresh.
+        let ttl: TimeInterval
+        let fetchedAt: Date
+    }
+
+    func stationInformation() async throws -> [StationInformation] {
+        let feed: GBFSFeed<GBFSStationList<StationInformation>> = try await fetch(Self.stationInformationURL)
+        return feed.data.stations
+    }
+
+    func stationStatus() async throws -> (stations: [StationStatus], ttl: TimeInterval) {
+        let feed: GBFSFeed<GBFSStationList<StationStatus>> = try await fetch(Self.stationStatusURL)
+        return (feed.data.stations, TimeInterval(feed.ttl ?? 60))
+    }
+
+    private func fetch<T: Decodable>(_ url: URL) async throws -> T {
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 15
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+/// Keeps station information (names, locations — changes rarely) cached and merges it
+/// with fresh station status on every poll.
+@MainActor
+final class DockRepository {
+    private let client: GBFSClient
+    private var information: [StationInformation] = []
+    private var informationFetchedAt: Date?
+
+    init(client: GBFSClient = GBFSClient()) {
+        self.client = client
+    }
+
+    func snapshot() async throws -> GBFSClient.Snapshot {
+        if information.isEmpty || (informationFetchedAt.map { Date().timeIntervalSince($0) > 3_600 } ?? true) {
+            information = try await client.stationInformation()
+            informationFetchedAt = Date()
+        }
+        let status = try await client.stationStatus()
+        return GBFSClient.Snapshot(
+            docks: Dock.merge(information: information, status: status.stations),
+            ttl: status.ttl,
+            fetchedAt: Date()
+        )
+    }
+}
