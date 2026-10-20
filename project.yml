@@ -2,7 +2,7 @@
 # (install XcodeGen once with:  brew install xcodegen)
 name: DockRider
 options:
-  bundleIdPrefix: com.example.dockrider
+  bundleIdPrefix: com.nickfabiano.dockfinder
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
@@ -20,7 +20,7 @@ targets:
       - DockRider
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.dockrider.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickfabiano.dockfinder
         TARGETED_DEVICE_FAMILY: "1"
     info:
       path: DockRider/Info.plist

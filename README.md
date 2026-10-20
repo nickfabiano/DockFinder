@@ -30,19 +30,22 @@ how long to listen for an answer, status update frequency, and whether to speak 
 
 ## Run it on your iPhone
 
-You need a Mac with Xcode 16 or newer and an iPhone on iOS 17 or newer.
+You need a Mac with Xcode 26 (from the App Store) and an iPhone on iOS 17 or newer. Xcode 16 also builds it,
+but then directions fall back to walking routes because bike directions need the iOS 26 SDK.
 
 1. Install XcodeGen once: `brew install xcodegen`
 2. In this folder run `xcodegen generate`, then open `DockRider.xcodeproj`.
 3. Select the **DockRider** target → **Signing & Capabilities** → pick your Team. A free Apple ID works for
    running on your own phone (the app expires after 7 days and needs re-running from Xcode); a paid
    Apple Developer account ($99/yr) is needed for TestFlight or the App Store.
-   If Xcode says the bundle ID is taken, change `com.example.dockrider.app` to something unique.
-4. Plug in your iPhone, pick it as the run destination, and press Run. On the phone, approve the developer
+   If Xcode says the bundle ID is taken, change `com.nickfabiano.dockfinder` in `project.yml` to something unique.
+4. On the iPhone, turn on Settings → Privacy & Security → Developer Mode (it restarts the phone).
+5. Plug in your iPhone, pick it as the run destination, and press Run. On the phone, approve the developer
    in Settings → General → VPN & Device Management the first time.
-5. When asked, allow Location (While Using), Microphone, Speech Recognition and Notifications.
+6. When asked, allow Location (While Using), Microphone, Speech Recognition and Notifications.
 
-Run the unit tests with ⌘U (dock choice and rerouting rules, feed parsing, spoken text, yes/no parsing).
+Every push and pull request is also built and tested on GitHub's Macs (`.github/workflows/build.yml`).
+Run the unit tests locally with ⌘U (dock choice and rerouting rules, feed parsing, spoken text, yes/no parsing).
 
 ## How it's built
 
@@ -64,8 +67,8 @@ Dock data comes from Citi Bike's public GBFS feed
 
 ## Things to know
 
-- **Not yet run on a device.** It was written and syntax-checked without a Mac, so the first build in Xcode
-  may surface small compile fixes. The audio behavior (ducking, mic while backgrounded) needs a real-device test.
+- **Not yet run on a device.** It builds and its unit tests pass on GitHub's Macs (iOS simulator), but the
+  audio behavior (ducking, mic while backgrounded) and GPS directions need a real-device test.
 - **Listening from the lock screen.** iOS sometimes refuses to start the microphone while an app is in the
   background. If that happens, the question is still spoken, the notification buttons still work, and the
   default applies (full dock → reroute; closer dock → stay).
