@@ -1,0 +1,38 @@
+name: Feed probe
+
+on:
+  push:
+    branches: ['probe/**']
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Headers and conditional requests
+        run: |
+          for feed in station_information station_status; do
+            url="https://gbfs.lyft.com/gbfs/2.3/bkn/en/$feed.json"
+            echo "== $feed"
+            curl -s --compressed -D headers.txt -o body.json -w 'code=%{http_code} bytes=%{size_download}\n' "$url"
+            grep -iE '^(HTTP|content-encoding|content-length|content-type|etag|last-modified|cache-control|age|expires|x-cache|via|vary|server)' headers.txt
+            etag=$(grep -i '^etag:' headers.txt | cut -d' ' -f2- | tr -d '\r')
+            lm=$(grep -i '^last-modified:' headers.txt | cut -d' ' -f2- | tr -d '\r')
+            [ -n "$etag" ] && curl -s --compressed -o /dev/null -H "If-None-Match: $etag" -w "If-None-Match -> code=%{http_code} bytes=%{size_download}\n" "$url"
+            [ -n "$lm" ] && curl -s --compressed -o /dev/null -H "If-Modified-Since: $lm" -w "If-Modified-Since -> code=%{http_code} bytes=%{size_download}\n" "$url"
+            curl -s -o /dev/null -H 'Accept-Encoding: gzip' -w "gzip only -> bytes=%{size_download}\n" "$url"
+            curl -s -o /dev/null -H 'Accept-Encoding: br' -w "br only -> bytes=%{size_download}\n" "$url"
+            echo "last_updated=$(jq .last_updated body.json) ttl=$(jq .ttl body.json) version=$(jq -r .version body.json)"
+          done
+          echo "== gbfs.json"
+          curl -s https://gbfs.lyft.com/gbfs/2.3/bkn/gbfs.json | jq -c '.data.en.feeds[] | {name, url}'
+      - name: How often station_status changes (10s polls for 3 minutes)
+        run: |
+          url="https://gbfs.lyft.com/gbfs/2.3/bkn/en/station_status.json"
+          for i in $(seq 1 18); do
+            curl -s --compressed -D h.txt -o s.json "$url"
+            printf '%s now=%s last_updated=%s age=%s etag=%s sha=%s\n' "$i" "$(date +%s)" "$(jq .last_updated s.json)" \
+              "$(grep -i '^age:' h.txt | cut -d' ' -f2 | tr -d '\r')" "$(grep -i '^etag:' h.txt | cut -d' ' -f2 | tr -d '\r')" \
+              "$(sha1sum s.json | cut -c1-8)"
+            sleep 10
+          done
