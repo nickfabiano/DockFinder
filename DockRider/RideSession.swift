@@ -62,7 +62,8 @@ final class RideSession {
     @ObservationIgnored private let repository = DockRepository()
     @ObservationIgnored private let navigator = RouteNavigator()
     @ObservationIgnored private let voice = VoiceAssistant()
-    @ObservationIgnored private var docks: [Dock] = []
+    /// Observed so the planning screen updates when live dock status arrives.
+    private var docks: [Dock] = []
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pendingAnswer: OnceResolver<PromptOutcome>?
     @ObservationIgnored private var declined: Set<String> = []

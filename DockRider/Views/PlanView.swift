@@ -6,6 +6,7 @@ struct PlanView: View {
     @Environment(RideSession.self) private var session
     @State private var search = PlaceSearch()
     @State private var showSettings = false
+    @State private var isSearching = false
     @State private var camera: MapCameraPosition = .userLocation(fallback: .region(PlaceSearch.nycRegion))
 
     var body: some View {
@@ -78,6 +79,7 @@ struct PlanView: View {
                 .padding()
             }
             .searchable(text: Binding(get: { search.query }, set: { search.update(query: $0) }),
+                        isPresented: $isSearching,
                         prompt: "Where are you riding to?")
             .navigationTitle("Dock Rider")
             .navigationBarTitleDisplayMode(.inline)
@@ -94,6 +96,7 @@ struct PlanView: View {
     private func choose(_ result: MKLocalSearchCompletion) async {
         guard let destination = await search.resolve(result) else { return }
         search.update(query: "")
+        isSearching = false // put the keyboard away so the map and docks show
         camera = .region(MKCoordinateRegion(center: destination.coordinate.cl,
                                             latitudinalMeters: 1_400, longitudinalMeters: 1_400))
         await session.setDestination(destination)
