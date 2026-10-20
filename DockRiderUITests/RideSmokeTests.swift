@@ -29,8 +29,12 @@ final class RideSmokeTests: XCTestCase {
 
         let docksHeader = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Docks near")).firstMatch
         XCTAssertTrue(docksHeader.waitForExistence(timeout: 20), "dock list should appear for the destination")
-        let openRow = app.staticTexts.containing(NSPredicate(format: "label ENDSWITH %@", " open")).firstMatch
-        XCTAssertTrue(openRow.waitForExistence(timeout: 30), "live dock counts should load")
+        // List rows can merge their texts into one element, so match any element mentioning "N open".
+        let openRow = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label MATCHES %@", ".*\\b[0-9]+ open\\b.*")).firstMatch
+        let loaded = openRow.waitForExistence(timeout: 30)
+        if !loaded { dumpScreen() }
+        XCTAssertTrue(loaded, "live dock counts should load")
 
         app.buttons["Start ride"].tap()
 
@@ -40,12 +44,18 @@ final class RideSmokeTests: XCTestCase {
         while !headingTo.exists, Date() < deadline {
             allowSystemAlerts(for: 2)
         }
+        if !headingTo.exists { dumpScreen() }
         XCTAssertTrue(headingTo.exists, "a target dock should be chosen")
         XCTAssertTrue(app.staticTexts["open docks"].exists, "the open-dock count should show")
 
         app.buttons["End ride"].tap()
         XCTAssertTrue(app.buttons["Start ride"].waitForExistence(timeout: 10), "ending the ride should return to planning")
         XCTAssertEqual(app.state, .runningForeground, "the app should still be running")
+    }
+
+    /// Prints what's on screen, line by line, so a CI failure shows why.
+    private func dumpScreen() {
+        app.debugDescription.split(separator: "\n").forEach { print("UI| \($0)") }
     }
 
     /// Taps through any permission prompts that appear within `seconds`.
