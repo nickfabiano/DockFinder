@@ -23,6 +23,13 @@ struct DockPreferences: Equatable, Codable {
     static let `default` = DockPreferences()
 }
 
+/// A target the rider keeps heading to although it can't take a bike right now.
+struct KeptTarget: Equatable {
+    let dockId: String
+    /// True when the rider said no to a reroute; false when nothing else was open to reroute to.
+    let riderSaidNo: Bool
+}
+
 struct DockCandidate: Equatable {
     let dock: Dock
     /// Straight-line distance from the dock to the destination.
@@ -43,6 +50,8 @@ enum DockDecision: Equatable {
     /// A dock closer to the destination has room. `wasFull` means it's one of the watched
     /// full docks that just opened up.
     case betterDockAvailable(current: DockCandidate, better: DockCandidate, wasFull: Bool)
+    /// The target still can't take a bike, the rider is keeping it, and nothing new has opened up.
+    case keepingFullTarget
 }
 
 /// Pure decision logic: given the latest dock snapshot, where should the rider go?
@@ -78,10 +87,11 @@ struct DockSelector {
     /// Docks closer to the destination than `target` that can't take a bike right now
     /// (full, or below the minimum), closest first. These are the ones worth watching:
     /// if someone takes a bike from one, it becomes the better place to go.
+    /// When the target is a fallback beyond `maxWalkMeters`, every full dock closer than it counts,
+    /// including the one the rider was just rerouted away from.
     /// Out-of-service docks are left out, since they won't open up mid-ride.
     func fullDocksCloser(than target: Dock?, docks: [Dock], destination: Coordinate) -> [Dock] {
-        let limit = min(target.map { $0.coordinate.distance(to: destination) } ?? .greatestFiniteMagnitude,
-                        preferences.maxWalkMeters)
+        let limit = target.map { $0.coordinate.distance(to: destination) } ?? preferences.maxWalkMeters
         return docks
             .filter { $0.isInstalled && !isUsable($0) && $0.id != target?.id }
             .map { (dock: $0, walk: $0.coordinate.distance(to: destination)) }
@@ -101,12 +111,14 @@ struct DockSelector {
     ///   - riderLocation: used to stop offering switches once the rider is nearly there.
     ///   - declined: docks the rider already said no to on this ride.
     ///   - watched: ids from `fullDocksCloser` on the previous check; one of these opening up is always offered.
+    ///   - kept: the target the rider chose to keep heading to although it couldn't take a bike, if any.
     func evaluate(currentTarget: Dock?,
                   docks: [Dock],
                   destination: Coordinate,
                   riderLocation: Coordinate?,
                   declined: Set<String> = [],
-                  watched: Set<String> = []) -> DockDecision {
+                  watched: Set<String> = [],
+                  kept: KeptTarget? = nil) -> DockDecision {
         guard let currentTarget else {
             guard let best = rankedCandidates(docks: docks, destination: destination).first else {
                 return .noDockAvailable
@@ -116,8 +128,25 @@ struct DockSelector {
 
         let fresh = docks.first { $0.id == currentTarget.id }
         guard let fresh, fresh.acceptsReturns else {
+            let old = fresh ?? currentTarget
             let replacement = rankedCandidates(docks: docks, destination: destination, excluding: [currentTarget.id]).first
-            return .targetUnavailable(old: fresh ?? currentTarget, replacement: replacement)
+            guard let kept, kept.dockId == currentTarget.id else {
+                return .targetUnavailable(old: old, replacement: replacement)
+            }
+            guard kept.riderSaidNo else {
+                // Nothing was open when it filled, and the rider was told they'd hear as soon as one opens.
+                guard let replacement else { return .keepingFullTarget }
+                return .targetUnavailable(old: old, replacement: replacement)
+            }
+            // The rider said no to rerouting. A dock closer than the one they're keeping that opens up is
+            // still offered (switching only on yes), but not one they turned down or one farther away.
+            // No lock-in here: a full dock is no place to arrive at.
+            let current = candidate(for: old, destination: destination)
+            guard let better = rankedCandidates(docks: docks, destination: destination, excluding: declined.union([old.id])).first,
+                  better.walkMeters < current.walkMeters else {
+                return .keepingFullTarget
+            }
+            return .betterDockAvailable(current: current, better: better, wasFull: watched.contains(better.dock.id))
         }
 
         if let riderLocation, riderLocation.distance(to: fresh.coordinate) <= preferences.lockInDistanceMeters {

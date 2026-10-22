@@ -1,0 +1,62 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Match what the App Store installs today rather than the runner's default.
+      - name: Use the newest Xcode
+        run: |
+          latest=$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|release_candidate' | sort -V | tail -1)
+          sudo xcode-select -s "$latest"
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          udid=$(xcrun simctl list devices available -j \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          echo "Using simulator $udid"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          # Put the simulated rider near Union Square so directions can be calculated.
+          xcrun simctl boot "$udid" || true
+          xcrun simctl location "$udid" set 40.7410,-73.9897
+
+      # Simulator builds need no signing, so this runs without an Apple account.
+      - name: Build and run unit and UI tests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project DockRider.xcodeproj \
+            -scheme DockRider \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 \
+            | grep -E "error:|warning: |Test Case .*(passed|failed|skipped)|Live feed:|Repeat check:|Union Square pick:|Spoken:|UI\\| |\*\* (BUILD|TEST)"
+
+      - name: Test summary
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -d TestResults.xcresult ] || exit 0
+          xcrun xcresulttool get test-results summary --path TestResults.xcresult
+          xcrun xcresulttool get test-results tests --path TestResults.xcresult \
+            | jq -r '.. | objects | select(.nodeType? == "Test Case") | "\(.result)  \(.name)"'

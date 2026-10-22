@@ -1,5 +1,15 @@
 import CoreLocation
 
+/// What the rider has allowed, as far as directions and arrival are concerned.
+enum LocationAccess: Equatable {
+    case notDetermined
+    /// Denied or restricted, or Location Services is off.
+    case denied
+    /// Allowed, but Precise Location is off, so fixes are kilometers wide and get ignored.
+    case approximate
+    case precise
+}
+
 /// Continuous, background-capable location for the ride.
 /// Background updates need the "location" background mode (set in project.yml) and
 /// "While Using" permission granted before the ride starts.
@@ -14,6 +24,22 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     var authorization: CLAuthorizationStatus { manager.authorizationStatus }
 
+    var access: LocationAccess {
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            return .notDetermined
+        case .denied, .restricted:
+            return .denied
+        case .authorizedAlways, .authorizedWhenInUse:
+            return manager.accuracyAuthorization == .fullAccuracy ? .precise : .approximate
+        @unknown default:
+            return .notDetermined
+        }
+    }
+
+    /// Key into NSLocationTemporaryUsageDescriptionDictionary (project.yml) for the reason shown.
+    static let precisePurposeKey = "Ride"
+
     override init() {
         super.init()
         manager.delegate = self
@@ -26,6 +52,17 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     func requestPermission() {
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
+        }
+    }
+
+    /// Asks to turn on Precise Location for this session when the rider has it off. Their answer
+    /// comes back through `onAuthorizationChange`.
+    func requestPrecise() {
+        guard access == .approximate else { return }
+        manager.requestTemporaryFullAccuracyAuthorization(withPurposeKey: Self.precisePurposeKey) { _ in
+            Task { @MainActor in
+                self.onAuthorizationChange?(self.manager.authorizationStatus)
+            }
         }
     }
 
@@ -49,6 +86,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     /// Returns the next good fix, or the last known one after `timeout` seconds.
     func currentLocation(timeout: TimeInterval = 10) async -> CLLocation? {
         if let lastLocation, Date().timeIntervalSince(lastLocation.timestamp) < 30 {
+            return lastLocation
+        }
+        // Without precise location no usable fix is coming, so don't make anyone wait for one.
+        if access == .denied || access == .approximate {
             return lastLocation
         }
         manager.startUpdatingLocation()
@@ -89,5 +130,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         // Transient failures (no fix yet) are expected; the manager keeps trying.
+        // Denied means no fix is coming, so stop anyone waiting for one.
+        guard (error as? CLError)?.code == .denied else { return }
+        Task { @MainActor in
+            self.flushWaiters()
+        }
     }
 }

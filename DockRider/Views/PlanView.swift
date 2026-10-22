@@ -1,11 +1,14 @@
 import MapKit
 import SwiftUI
+import UIKit
 
 /// Pick a destination and see which docks the app would use before riding.
 struct PlanView: View {
     @Environment(RideSession.self) private var session
+    @Environment(\.openURL) private var openURL
     @State private var search = PlaceSearch()
     @State private var showSettings = false
+    @State private var isSearching = false
     @State private var camera: MapCameraPosition = .userLocation(fallback: .region(PlaceSearch.nycRegion))
 
     var body: some View {
@@ -26,6 +29,21 @@ struct PlanView: View {
                 .mapStyle(.standard(pointsOfInterest: .excludingAll))
 
                 List {
+                    // Say before the ride that location is off or approximate, which rules out directions and arrival.
+                    if search.results.isEmpty, let notice = session.locationNotice {
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(notice)
+                                if let settings = URL(string: UIApplication.openSettingsURLString) {
+                                    Button("Open Settings") { openURL(settings) }
+                                        .font(.footnote.bold())
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: "location.slash.fill").foregroundStyle(.orange)
+                        }
+                        .font(.footnote)
+                    }
                     if !search.results.isEmpty {
                         ForEach(search.results, id: \.self) { result in
                             Button {
@@ -41,9 +59,20 @@ struct PlanView: View {
                         }
                     } else if let destination = session.destination {
                         Section("Docks near \(destination.name)") {
-                            if session.candidates.isEmpty {
-                                Text(session.errorMessage ?? "Loading live dock status…")
-                                    .foregroundStyle(.secondary)
+                            if let status = session.planDockStatus {
+                                if status.offersRetry {
+                                    Button {
+                                        Task { await session.retryDocks() }
+                                    } label: {
+                                        VStack(alignment: .leading) {
+                                            Text(status.message()).foregroundStyle(.secondary)
+                                            Text("Tap to retry").font(.caption.bold())
+                                        }
+                                    }
+                                } else {
+                                    Text(status.message())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             ForEach(session.candidates, id: \.dock.id) { candidate in
                                 HStack {
@@ -78,6 +107,7 @@ struct PlanView: View {
                 .padding()
             }
             .searchable(text: Binding(get: { search.query }, set: { search.update(query: $0) }),
+                        isPresented: $isSearching,
                         prompt: "Where are you riding to?")
             .navigationTitle("Dock Rider")
             .navigationBarTitleDisplayMode(.inline)
@@ -94,6 +124,7 @@ struct PlanView: View {
     private func choose(_ result: MKLocalSearchCompletion) async {
         guard let destination = await search.resolve(result) else { return }
         search.update(query: "")
+        isSearching = false // put the keyboard away so the map and docks show
         camera = .region(MKCoordinateRegion(center: destination.coordinate.cl,
                                             latitudinalMeters: 1_400, longitudinalMeters: 1_400))
         await session.setDestination(destination)
