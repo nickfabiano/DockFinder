@@ -12,13 +12,10 @@ enum NavigationEvent: Equatable {
 @MainActor
 final class RouteNavigator {
     private(set) var route: MKRoute?
-    private var nextStepIndex = 1
-    private var announcedApproach: Set<Int> = []
+    private var turns = TurnByTurn(steps: [])
     private var offRouteStrikes = 0
     private var lastOffRouteAt: Date?
 
-    static let approachAnnounceMeters: CLLocationDistance = 150
-    static let maneuverAnnounceMeters: CLLocationDistance = 35
     static let offRouteMeters: CLLocationDistance = 50
 
     /// Bike directions when Apple Maps has them, otherwise walking directions as a fallback.
@@ -35,22 +32,27 @@ final class RouteNavigator {
 
     func start(_ route: MKRoute) {
         self.route = route
-        nextStepIndex = 1 // step 0 is "start on route" and has no maneuver
-        announcedApproach = []
+        turns = TurnByTurn(steps: route.steps.map { step in
+            let end = step.polyline.endCoordinate
+            return TurnByTurn.Step(instructions: step.instructions,
+                                   maneuverPoint: Coordinate(latitude: end.latitude, longitude: end.longitude),
+                                   distance: step.distance)
+        })
         offRouteStrikes = 0
     }
 
     func clear() {
         route = nil
+        turns = TurnByTurn(steps: [])
     }
 
     /// The next maneuver to announce up front when a route starts, if any.
     var firstInstruction: String? {
-        guard let route, route.steps.count > 1 else { return nil }
-        let step = route.steps[1]
-        guard !step.instructions.isEmpty else { return nil }
-        return "In \(SpokenText.distance(route.steps[0].distance)), \(lowercasedFirst(step.instructions))"
+        route == nil ? nil : turns.firstInstruction()
     }
+
+    /// True once a turn on this route has been called, which makes `firstInstruction` old news.
+    var hasAnnouncedTurn: Bool { turns.hasAnnounced }
 
     func update(location: CLLocation) -> NavigationEvent? {
         guard let route else { return nil }
@@ -68,34 +70,8 @@ final class RouteNavigator {
             }
         }
 
-        let steps = route.steps
-        // Skip past any maneuvers the rider has already passed.
-        while nextStepIndex + 1 < steps.count,
-              location.distance(from: maneuverPoint(steps[nextStepIndex + 1])) < location.distance(from: maneuverPoint(steps[nextStepIndex])),
-              location.distance(from: maneuverPoint(steps[nextStepIndex + 1])) < Self.approachAnnounceMeters {
-            nextStepIndex += 1
-        }
-        guard nextStepIndex < steps.count else { return nil }
-
-        let step = steps[nextStepIndex]
-        guard !step.instructions.isEmpty else {
-            nextStepIndex += 1
-            return nil
-        }
-        let distanceToManeuver = location.distance(from: maneuverPoint(step))
-
-        if distanceToManeuver <= Self.maneuverAnnounceMeters {
-            nextStepIndex += 1
-            return .instruction(step.instructions)
-        }
-        if distanceToManeuver <= Self.approachAnnounceMeters, !announcedApproach.contains(nextStepIndex) {
-            announcedApproach.insert(nextStepIndex)
-            // Skip the heads-up when the previous maneuver was moments ago; the "now" call is enough.
-            if steps[nextStepIndex - 1].distance > Self.approachAnnounceMeters * 1.5 {
-                return .instruction("In \(SpokenText.distance(distanceToManeuver)), \(lowercasedFirst(step.instructions))")
-            }
-        }
-        return nil
+        let rider = Coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
+        return turns.update(rider: rider).map(NavigationEvent.instruction)
     }
 
     // MARK: Helpers
@@ -109,17 +85,6 @@ final class RouteNavigator {
         let response = try await MKDirections(request: request).calculate()
         guard let route = response.routes.first else { throw MKError(.directionsNotFound) }
         return route
-    }
-
-    /// Where the step's maneuver happens: the first point of its polyline.
-    private func maneuverPoint(_ step: MKRoute.Step) -> CLLocation {
-        let coordinate = step.polyline.pointCount > 0 ? step.polyline.points()[0].coordinate : step.polyline.coordinate
-        return CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-    }
-
-    private func lowercasedFirst(_ text: String) -> String {
-        guard let first = text.first else { return text }
-        return first.lowercased() + text.dropFirst()
     }
 
     /// Shortest distance in meters from a coordinate to any segment of a polyline.
@@ -141,5 +106,13 @@ final class RouteNavigator {
             best = min(best, p.distance(to: projection))
         }
         return best
+    }
+}
+
+extension MKPolyline {
+    /// The last point. A route step's polyline is the road leading up to its maneuver,
+    /// so this is where the turn happens.
+    var endCoordinate: CLLocationCoordinate2D {
+        pointCount > 0 ? points()[pointCount - 1].coordinate : kCLLocationCoordinate2DInvalid
     }
 }

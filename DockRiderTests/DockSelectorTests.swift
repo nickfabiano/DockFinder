@@ -134,6 +134,96 @@ final class DockSelectorTests: XCTestCase {
         XCTAssertEqual(selector.evaluate(currentTarget: target, docks: docks, destination: destination, riderLocation: nil,
                                          declined: ["closer"], watched: ["closer"]), .noChange)
     }
+
+    // MARK: Full docks beyond Max walk
+
+    func testWatchesFullDocksBeyondMaxWalkWhenTargetIsFartherStill() {
+        // Nothing open within the 500 m Max walk, so the target is a fallback at 620 m.
+        let target = dock("target", metersNorth: 620, open: 5)
+        let docks = [dock("full-near", metersNorth: 100, open: 0), dock("full-520", metersNorth: 520, open: 0),
+                     target, dock("full-farther", metersNorth: 700, open: 0)]
+        XCTAssertEqual(selector.fullDocksCloser(than: target, docks: docks, destination: destination).map(\.id),
+                       ["full-near", "full-520"])
+    }
+
+    func testDockReroutedAwayFromBeyondMaxWalkIsOfferedWhenItOpens() {
+        // The 560 m target fills and the rider is sent to 620 m: under 100 m farther, and both past Max walk.
+        let first = dock("first", metersNorth: 560, open: 3)
+        var docks = [dock("first", metersNorth: 560, open: 0), dock("second", metersNorth: 620, open: 6)]
+        guard case .targetUnavailable(let old, let replacement?) = selector.evaluate(
+            currentTarget: first, docks: docks, destination: destination, riderLocation: nil) else {
+            return XCTFail("expected a reroute")
+        }
+        XCTAssertEqual(replacement.dock.id, "second")
+        XCTAssertEqual(Announcements.rerouted(to: replacement, from: old, destination: destination),
+                       "Rerouting to Dock second. I'll let you know if Dock first opens up.")
+        let watched = Set(selector.fullDocksCloser(than: replacement.dock, docks: docks, destination: destination).map(\.id))
+        XCTAssertEqual(watched, ["first"], "the dock just rerouted away from must be watched")
+
+        docks[0].openDocks = 1
+        guard case .betterDockAvailable(_, let better, let wasFull) = selector.evaluate(
+            currentTarget: replacement.dock, docks: docks, destination: destination, riderLocation: nil, watched: watched) else {
+            return XCTFail("the watched dock opening up should be offered")
+        }
+        XCTAssertEqual(better.dock.id, "first")
+        XCTAssertTrue(wasFull)
+    }
+
+    // MARK: Keeping a full target
+
+    func testKeptFullTargetIsStillOfferedACloserDockThatOpens() {
+        // "target" filled and the rider said no to rerouting to "backup".
+        let target = dock("target", metersNorth: 300, open: 0)
+        let kept = KeptTarget(dockId: "target", riderSaidNo: true)
+        var docks = [dock("closer", metersNorth: 100, open: 0), target, dock("backup", metersNorth: 450, open: 6)]
+        let watched = Set(selector.fullDocksCloser(than: target, docks: docks, destination: destination).map(\.id))
+        XCTAssertEqual(selector.evaluate(currentTarget: target, docks: docks, destination: destination, riderLocation: nil,
+                                         declined: ["backup"], watched: watched, kept: kept), .keepingFullTarget,
+                       "no asking again about the dock the rider turned down")
+
+        docks[0].openDocks = 2
+        // Offered even right next to the full target, since it's no place to arrive at.
+        guard case .betterDockAvailable(let current, let better, let wasFull) = selector.evaluate(
+            currentTarget: target, docks: docks, destination: destination, riderLocation: rider(metersNorth: 310),
+            declined: ["backup"], watched: watched, kept: kept) else {
+            return XCTFail("a closer dock opening up should be offered while heading to a full dock")
+        }
+        XCTAssertEqual(current.dock.id, "target")
+        XCTAssertEqual(better.dock.id, "closer")
+        XCTAssertTrue(wasFull)
+    }
+
+    func testKeptFullTargetIsNotOfferedFartherOrTurnedDownDocks() {
+        let target = dock("target", metersNorth: 300, open: 0)
+        let docks = [dock("closer-declined", metersNorth: 100, open: 3), target, dock("farther", metersNorth: 400, open: 6)]
+        XCTAssertEqual(selector.evaluate(currentTarget: target, docks: docks, destination: destination, riderLocation: nil,
+                                         declined: ["closer-declined"], kept: KeptTarget(dockId: "target", riderSaidNo: true)),
+                       .keepingFullTarget)
+    }
+
+    func testEverythingFullThenADockOpensAsksToRerouteAgain() {
+        // Nothing was open when "target" filled; the rider was told they'd hear as soon as one opens.
+        let target = dock("target", metersNorth: 100, open: 0)
+        let kept = KeptTarget(dockId: "target", riderSaidNo: false)
+        var docks = [target, dock("other", metersNorth: 450, open: 0)]
+        XCTAssertEqual(selector.evaluate(currentTarget: target, docks: docks, destination: destination, riderLocation: nil, kept: kept),
+                       .keepingFullTarget)
+
+        docks[1].openDocks = 1
+        guard case .targetUnavailable(let old, let replacement) = selector.evaluate(
+            currentTarget: target, docks: docks, destination: destination, riderLocation: nil, kept: kept) else {
+            return XCTFail("a dock opening up should bring back the reroute question")
+        }
+        XCTAssertEqual(old.id, "target")
+        XCTAssertEqual(replacement?.dock.id, "other")
+    }
+
+    func testKeptTargetWithRoomAgainIsHandledNormally() {
+        let target = dock("target", metersNorth: 300, open: 2)
+        let docks = [target, dock("backup", metersNorth: 450, open: 6)]
+        XCTAssertEqual(selector.evaluate(currentTarget: target, docks: docks, destination: destination, riderLocation: nil,
+                                         kept: KeptTarget(dockId: "target", riderSaidNo: true)), .noChange)
+    }
 }
 
 final class AnnouncementsTests: XCTestCase {
@@ -180,6 +270,51 @@ final class AnnouncementsTests: XCTestCase {
         XCTAssertTrue(sentence.hasSuffix("Want to switch? Say yes or no."))
     }
 
+    func testDockOpensWhileHeadingToAFullDock() {
+        let old = dock("W 21 St & 6 Ave", metersNorth: 30, open: 0)
+        let next = candidate(dock("W 22 St & 8 Ave", metersNorth: 122, open: 1))
+        XCTAssertEqual(Announcements.dockOpened(next, whileFull: old),
+                       "West 22 Street and 8 Avenue just opened up, \(SpokenText.distance(next.walkMeters)) from your destination, "
+                        + "with 1 spot left. West 21 Street and 6 Avenue is still full, so I'll reroute you there unless you say no.")
+    }
+
+    func testTargetMissingFromFeedIsNotCalledAlmostFull() {
+        // The target dropped out of the feed; its last snapshot still says it had spots.
+        let gone = dock("W 21 St & 6 Ave", metersNorth: 30, open: 4)
+        let docks = [dock("W 22 St & 8 Ave", metersNorth: 122, open: 5)]
+        guard case .targetUnavailable(let old, let replacement?) = DockSelector(preferences: .default).evaluate(
+            currentTarget: gone, docks: docks, destination: destination, riderLocation: nil) else {
+            return XCTFail("expected a reroute")
+        }
+        let reporting = docks.contains { $0.id == old.id } // as RideSession works it out
+        XCTAssertFalse(reporting)
+        let question = Announcements.targetFull(old: old, replacement: replacement, reporting: reporting)
+        XCTAssertTrue(question.hasPrefix("West 21 Street and 6 Avenue isn't reporting right now. The next closest dock is West 22 Street and 8 Avenue,"))
+        XCTAssertFalse(question.contains("almost full"))
+        XCTAssertFalse(Announcements.dockOpened(replacement, whileFull: old, reporting: reporting).contains("almost full"))
+        XCTAssertFalse(Announcements.everythingFull(old: old, reporting: reporting).contains("almost full"))
+        // It can't be watched, so there's no promise to say when it opens up.
+        XCTAssertEqual(Announcements.rerouted(to: replacement, from: old, destination: destination, reporting: reporting),
+                       "Rerouting to West 22 Street and 8 Avenue.")
+    }
+
+    func testNoWatchPromiseForOutOfServiceDock() {
+        var old = dock("W 21 St & 6 Ave", metersNorth: 30, open: 0)
+        old.isInstalled = false
+        let next = candidate(dock("W 22 St & 8 Ave", metersNorth: 122, open: 5))
+        XCTAssertEqual(Announcements.rerouted(to: next, from: old, destination: destination), "Rerouting to West 22 Street and 8 Avenue.")
+    }
+
+    func testFeedOutOfReachWording() {
+        let target = dock("W 21 St & 6 Ave", metersNorth: 30, open: 3)
+        XCTAssertEqual(Announcements.feedUnreachable(target: target, hasOldCounts: true),
+                       "I can't reach Citi Bike right now, so I can't tell if West 21 Street and 6 Avenue fills up. I'll keep trying.")
+        XCTAssertEqual(Announcements.feedUnreachable(target: nil, hasOldCounts: true),
+                       "I can't reach Citi Bike right now, so dock counts may be out of date. I'll keep trying.")
+        XCTAssertEqual(Announcements.feedUnreachable(target: nil, hasOldCounts: false),
+                       "I can't reach Citi Bike right now, so I can't pick a dock yet. I'll keep trying.")
+    }
+
     func testHeadsUpWhenTargetGetsLow() {
         let target = dock("Bleecker St & Crosby St", metersNorth: 50, open: 2)
         XCTAssertEqual(Announcements.spotsChanged(target, from: 6, lowThreshold: 2),
@@ -188,6 +323,30 @@ final class AnnouncementsTests: XCTestCase {
         XCTAssertEqual(Announcements.spotsChanged(lastSpot, from: 2, lowThreshold: 2),
                        "Heads up, Bleecker Street and Crosby Street is down to its last spot.")
         XCTAssertNil(Announcements.spotsChanged(dock("x", metersNorth: 0, open: 7), from: 6, lowThreshold: 2))
+    }
+}
+
+final class FeedFreshnessTests: XCTestCase {
+    private let start = Date(timeIntervalSinceReferenceDate: 0)
+
+    func testOutOfReachIsSaidOnceAndRecoveryOnce() {
+        var freshness = FeedFreshness()
+        XCTAssertNil(freshness.update(lastUpdate: start, now: start))
+        XCTAssertNil(freshness.update(lastUpdate: start, now: start.addingTimeInterval(90)), "a missed check or two is fine")
+        XCTAssertEqual(freshness.update(lastUpdate: start, now: start.addingTimeInterval(121)), .wentStale)
+        XCTAssertTrue(freshness.isStale)
+        XCTAssertNil(freshness.update(lastUpdate: start, now: start.addingTimeInterval(300)), "said once, not on every check")
+        XCTAssertTrue(freshness.isStale)
+
+        let back = start.addingTimeInterval(330)
+        XCTAssertEqual(freshness.update(lastUpdate: back, now: back), .cameBack)
+        XCTAssertFalse(freshness.isStale)
+        XCTAssertNil(freshness.update(lastUpdate: back, now: back.addingTimeInterval(30)))
+    }
+
+    func testNoFeedAtAllCountsAsOutOfReach() {
+        var freshness = FeedFreshness()
+        XCTAssertEqual(freshness.update(lastUpdate: nil, now: start), .wentStale)
     }
 }
 
@@ -245,7 +404,9 @@ final class SpokenTextTests: XCTestCase {
         XCTAssertEqual(VoiceAnswerParser.parse("Yes"), .yes)
         XCTAssertEqual(VoiceAnswerParser.parse("yeah switch"), .yes)
         XCTAssertEqual(VoiceAnswerParser.parse("No thanks"), .no)
-        XCTAssertEqual(VoiceAnswerParser.parse("no wait yes"), .yes)
+        // Mixed answers used to go by the last word. Now they're ambiguous, so neither is acted on
+        // (the buttons and the default still apply), which keeps stray audio from deciding.
+        XCTAssertNil(VoiceAnswerParser.parse("no wait yes"))
         XCTAssertEqual(VoiceAnswerParser.parse("Don't"), .no)
         XCTAssertNil(VoiceAnswerParser.parse("what was that"))
     }

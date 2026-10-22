@@ -77,24 +77,67 @@ enum VoiceAnswer: Equatable {
     case yes
     case no
     case noResponse
-    /// The microphone or speech recognition couldn't be used.
+    /// No chance to answer by voice: voice is off, the mic or speech recognition couldn't be used,
+    /// or the question was dropped.
     case unavailable
 }
 
 enum VoiceAnswerParser {
     static let yesWords: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "switch", "reroute", "go", "affirmative", "correct"]
     static let noWords: Set<String> = ["no", "nope", "nah", "keep", "stay", "cancel", "don't", "dont", "negative"]
+    /// A yes word right after one of these means no: "don't switch", "do not reroute".
+    static let negations: Set<String> = ["don't", "dont", "not"]
+    /// Anything longer isn't a reply to the question. It's more likely music, a podcast or someone nearby.
+    static let maxReplyWords = 3
 
-    /// Returns the last yes/no word heard ("no wait, yes" means yes), or nil if none.
+    /// A short, clear answer: "yes", "no thanks", "don't switch". Nil for anything longer than
+    /// `maxReplyWords`, with no yes or no in it, or mixing the two ("no wait yes").
     static func parse(_ transcript: String) -> VoiceAnswer? {
         let words = transcript
             .lowercased()
+            .replacingOccurrences(of: "\u{2019}", with: "'") // dictation can use a curly apostrophe
             .components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'")).inverted)
             .filter { !$0.isEmpty }
-        for word in words.reversed() {
-            if yesWords.contains(word) { return .yes }
-            if noWords.contains(word) { return .no }
+        guard !words.isEmpty, words.count <= maxReplyWords else { return nil }
+        var saidYes = false
+        var saidNo = false
+        for (index, word) in words.enumerated() {
+            let negated = index > 0 && negations.contains(words[index - 1])
+            if yesWords.contains(word) {
+                if negated { saidNo = true } else { saidYes = true }
+            } else if noWords.contains(word) {
+                saidNo = true
+            }
         }
-        return nil
+        guard saidYes != saidNo else { return nil }
+        return saidYes ? .yes : .no
+    }
+}
+
+/// Decides when what the mic heard counts as an answer. Only a short reply that has stopped changing
+/// counts: a rider's "yes" stands on its own, while a song or podcast playing nearby keeps adding words.
+struct ReplyDetector {
+    /// How long the words must stay the same before they count.
+    static let settleSeconds: TimeInterval = 0.8
+
+    /// Everything heard so far; the recognizer sends the whole transcript each time.
+    private(set) var transcript = ""
+    private var changedAt = Date.distantPast
+
+    mutating func heard(_ text: String, at time: Date) {
+        guard text != transcript else { return }
+        transcript = text
+        changedAt = time
+    }
+
+    /// The answer, once the words have held still for `settleSeconds` and make a short, clear yes or no.
+    func answer(at time: Date) -> VoiceAnswer? {
+        guard !transcript.isEmpty, time.timeIntervalSince(changedAt) >= Self.settleSeconds else { return nil }
+        return VoiceAnswerParser.parse(transcript)
+    }
+
+    /// Words arrived within the last `settleSeconds`, so an answer may be about to settle.
+    func isSettling(at time: Date) -> Bool {
+        !transcript.isEmpty && time.timeIntervalSince(changedAt) < Self.settleSeconds
     }
 }

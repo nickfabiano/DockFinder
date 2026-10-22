@@ -1,5 +1,6 @@
 import MapKit
 import SwiftUI
+import UIKit
 
 /// The in-ride screen. Everything here is also spoken, so riders never need to look at it.
 struct RideView: View {
@@ -48,6 +49,7 @@ struct RideView: View {
 
 private struct TargetCard: View {
     @Environment(RideSession.self) private var session
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -62,7 +64,7 @@ private struct TargetCard: View {
                     VStack(alignment: .trailing, spacing: 0) {
                         Text("\(target.openDocks)")
                             .font(.largeTitle.bold().monospacedDigit())
-                            .foregroundStyle(countColor(target))
+                            .foregroundStyle(session.isFeedStale ? Color.secondary : countColor(target))
                         Text("open docks").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
@@ -74,9 +76,34 @@ private struct TargetCard: View {
                 Text(session.errorMessage ?? "Finding the best open dock…")
                     .font(.headline)
             }
+            // Why there are no directions: location off or approximate, or the route didn't load.
+            if session.phase == .riding, let notice = session.locationNotice ?? session.routeError {
+                Label {
+                    Text(notice)
+                } icon: {
+                    Image(systemName: session.locationNotice == nil ? "exclamationmark.triangle.fill" : "location.slash.fill")
+                        .foregroundStyle(.orange)
+                }
+                .font(.footnote)
+                if session.locationNotice != nil, let settings = URL(string: UIApplication.openSettingsURLString) {
+                    Button("Open Settings") { openURL(settings) }
+                        .font(.footnote.bold())
+                }
+            }
             if let updated = session.lastFeedUpdate {
-                Text("Live dock data, updated \(updated, style: .relative) ago")
-                    .font(.caption2).foregroundStyle(.secondary)
+                if session.isFeedStale {
+                    // Old counts stay visible, but not as live ones.
+                    Label {
+                        Text("Can't reach Citi Bike. Dock counts are from \(updated, style: .relative) ago.")
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                    .font(.footnote)
+                } else {
+                    Text("Live dock data, updated \(updated, style: .relative) ago")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
             }
         }
         .padding()

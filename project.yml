@@ -9,7 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    # Set this to your Apple Developer Team ID (or pick a team in Xcode's Signing tab).
+    # Your Team ID (README, "Run it on your iPhone", step 8). Left empty, the Team picked in
+    # Xcode's Signing tab is lost on every `xcodegen generate` and has to be picked again.
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -33,6 +34,9 @@ targets:
         # or another app (like Music or Spotify) is in front.
         UIBackgroundModes: [audio, location]
         NSLocationWhenInUseUsageDescription: Dock Rider uses your location to give directions to an open Citi Bike dock and to notice when a better one opens up.
+        # Shown when Precise Location is off and a ride starts (LocationService.precisePurposeKey).
+        NSLocationTemporaryUsageDescriptionDictionary:
+          Ride: Dock Rider needs your exact location for turn-by-turn directions and to notice when you reach your dock.
         NSMicrophoneUsageDescription: Dock Rider listens for a quick "yes" or "no" when it asks whether to reroute you.
         NSSpeechRecognitionUsageDescription: Dock Rider turns your spoken "yes" or "no" into an answer so you can confirm reroutes without touching your phone.
   DockRiderTests:

@@ -77,8 +77,14 @@ final class DockRepository {
 
     func snapshot() async throws -> GBFSClient.Snapshot {
         if information.isEmpty || (informationFetchedAt.map { Date().timeIntervalSince($0) > 3_600 } ?? true) {
-            information = try await client.stationInformation()
-            informationFetchedAt = Date()
+            do {
+                information = try await client.stationInformation()
+                informationFetchedAt = Date()
+            } catch {
+                // Names and locations rarely change, so a failed hourly refresh keeps the copy we have
+                // (and tries again next check) rather than losing this check's live counts.
+                if information.isEmpty { throw error }
+            }
         }
         let status = try await client.stationStatus()
         return GBFSClient.Snapshot(

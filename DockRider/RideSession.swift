@@ -25,6 +25,19 @@ struct ReroutePrompt: Identifiable, Equatable {
     let detail: String
 
     var switchesByDefault: Bool { kind == .targetFull }
+
+    /// Seconds to leave the buttons (on screen and on the lock screen) up after the spoken question ends
+    /// without a yes or no, before the default applies. A rider who had the whole listening window is
+    /// rerouted off a full dock right away; one who couldn't answer by voice (voice off, no mic) still
+    /// gets time to tap Keep. A closer-dock offer, which only switches on yes, always waits for a tap.
+    static func tapWindow(for kind: Kind, after answer: VoiceAnswer) -> TimeInterval {
+        switch kind {
+        case .targetFull:
+            return answer == .unavailable ? 10 : 0
+        case .betterDock:
+            return 20
+        }
+    }
 }
 
 enum RidePhase: Equatable {
@@ -53,7 +66,13 @@ final class RideSession {
     private(set) var activePrompt: ReroutePrompt?
     private(set) var log: [LogEntry] = []
     private(set) var lastFeedUpdate: Date?
+    /// True while the feed can't be reached, so the counts on screen are old.
+    private(set) var isFeedStale = false
     private(set) var errorMessage: String?
+    /// Shown on the ride screen when location is off or approximate, which rules out directions and arrival.
+    private(set) var locationNotice: String?
+    /// Shown on the ride screen when directions to the target didn't load.
+    private(set) var routeError: String?
     private(set) var isMuted = false
     private(set) var preferences: DockPreferences
 
@@ -64,21 +83,33 @@ final class RideSession {
     @ObservationIgnored private let voice = VoiceAssistant()
     /// Observed so the planning screen updates when live dock status arrives.
     private var docks: [Dock] = []
+    /// Feed checks still running. A count, since a retry can overlap a check for a new destination.
+    private var docksLoading = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    /// Dock decisions run apart from the poll loop, so a question waiting on the rider never delays a feed check.
+    @ObservationIgnored private var evaluationTask: Task<Void, Never>?
+    @ObservationIgnored private var evaluationRun = 0
     @ObservationIgnored private var pendingAnswer: OnceResolver<PromptOutcome>?
     @ObservationIgnored private var declined: Set<String> = []
-    /// A full dock the rider chose to keep heading to; don't ask again every poll.
-    @ObservationIgnored private var keepingFullTargetId: String?
+    /// A full dock the rider is still heading to; don't ask again every poll, but say when something opens.
+    @ObservationIgnored private var keptTarget: KeptTarget?
     /// Full docks closer to the destination than the target, as of the last check.
     @ObservationIgnored private var watchedFullIds: Set<String> = []
     @ObservationIgnored private var announcedNoDock = false
+    @ObservationIgnored private var feedFreshness = FeedFreshness()
     @ObservationIgnored private var lastStatusAt = Date.distantPast
     @ObservationIgnored private var lastAnnouncedCount: Int?
     /// Bumped on every route request so a slow, outdated request can't overwrite a newer one.
     @ObservationIgnored private var routeRequest = 0
+    @ObservationIgnored private var routesInFlight = 0
+    @ObservationIgnored private var lastRouteAttempt = Date.distantPast
     @ObservationIgnored private var rideStartedAt = Date.distantPast
+    @ObservationIgnored private var arrival = ArrivalTracker()
+    /// The location problem already spoken this ride, so it's said once, not on every change.
+    @ObservationIgnored private var spokenLocationAccess: LocationAccess?
 
-    static let arrivalMeters: CLLocationDistance = 30
+    /// How often to retry directions that didn't load.
+    static let routeRetrySeconds: TimeInterval = 15
     /// A forgotten ride ends itself so GPS doesn't run all day in the background.
     static let maxRideSeconds: TimeInterval = 3 * 60 * 60
 
@@ -86,12 +117,23 @@ final class RideSession {
         case accepted
         case declined
         case noAnswer
+        /// The question stopped mattering before it was answered.
+        case superseded
+    }
+
+    private enum RouteOutcome {
+        /// The navigator has a route to the current target.
+        case ready
+        case failed
+        /// Not tried or not used: no target, no precise location (the rider was told), or a newer request took over.
+        case skipped
     }
 
     init() {
         preferences = PreferencesStore.load()
         voice.onSpoken = { [weak self] text in self?.appendLog(text) }
         location.onUpdate = { [weak self] fix in self?.handleLocation(fix) }
+        location.onAuthorizationChange = { [weak self] _ in self?.locationAccessChanged() }
         notifier.onAnswer = { [weak self] id, accepted in self?.answerPrompt(id: id, accepted: accepted) }
     }
 
@@ -105,6 +147,22 @@ final class RideSession {
     func setDestination(_ destination: Destination) async {
         self.destination = destination
         await refreshDocks()
+    }
+
+    /// Checks the feed again from the planning screen, after a check failed. (During a ride the poll retries.)
+    func retryDocks() async {
+        await refreshDocks()
+    }
+
+    /// True while live dock status is being fetched.
+    var isLoadingDocks: Bool { docksLoading > 0 }
+
+    /// What the planning screen says about the docks near the destination, or nil when the list says it all.
+    var planDockStatus: PlanDockStatus? {
+        PlanDockStatus.current(hasCandidates: !candidates.isEmpty,
+                               hasFeed: lastFeedUpdate != nil,
+                               isLoading: isLoadingDocks,
+                               lastCheckFailed: errorMessage != nil)
     }
 
     /// The docks the app would pick right now, best first.
@@ -122,8 +180,8 @@ final class RideSession {
 
     func setMuted(_ muted: Bool) {
         isMuted = muted
+        // Stops any speech or listening at once; an open question falls back to the buttons.
         voice.isMuted = muted
-        if muted { voice.stopAll() }
     }
 
     // MARK: Ride lifecycle
@@ -138,21 +196,37 @@ final class RideSession {
         target = nil
         route = nil
         declined = []
-        keepingFullTargetId = nil
+        keptTarget = nil
         watchedFullIds = []
         announcedNoDock = false
+        feedFreshness = FeedFreshness()
+        isFeedStale = false
         lastAnnouncedCount = nil
         rideStartedAt = Date()
+        arrival = ArrivalTracker()
+        routeError = nil
+        spokenLocationAccess = nil
         location.startRide()
+        if location.access == .approximate {
+            // Ask for Precise Location for this ride; the answer comes back through onAuthorizationChange.
+            locationNotice = Self.locationNotice(for: .approximate)
+            location.requestPrecise()
+        } else {
+            locationAccessChanged()
+        }
 
         await refreshDocks()
-        await evaluateDocks()
+        guard phase == .riding else { return } // ended while the feed loaded
+        noteFeedFreshness()
+        startEvaluation()
         startPolling()
     }
 
     func endRide() {
         pollTask?.cancel()
         pollTask = nil
+        evaluationTask?.cancel()
+        evaluationTask = nil
         pendingAnswer?.resolve(.declined)
         voice.stopAll()
         location.stop()
@@ -160,6 +234,7 @@ final class RideSession {
         phase = .planning
         target = nil
         route = nil
+        routeError = nil
         activePrompt = nil
         location.startPreview()
     }
@@ -167,40 +242,82 @@ final class RideSession {
     private func startPolling() {
         pollTask?.cancel()
         pollTask = Task { @MainActor [weak self] in
+            var lastCheck = Date() // startRide just checked
             while !Task.isCancelled {
-                // Every 30 seconds, or every 10 while the target is down to its last spots.
+                // Every 30 seconds, or every 10 while the target is down to its last spots,
+                // counted from the start of the last check so a slow download doesn't stretch the gap.
                 let interval = self.map { DockSelector(preferences: $0.preferences).refreshInterval(target: $0.target) }
                     ?? DockSelector.normalRefreshSeconds
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                let wait = max(1, interval - Date().timeIntervalSince(lastCheck))
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 guard let self, !Task.isCancelled, self.phase == .riding else { return }
                 if Date().timeIntervalSince(self.rideStartedAt) > Self.maxRideSeconds {
-                    await self.voice.say("This ride has been going for 3 hours, so I'm ending it to save your battery.")
                     self.endRide()
+                    self.voice.say("This ride has been going for 3 hours, so I've ended it to save your battery.")
                     return
                 }
+                lastCheck = Date()
                 await self.refreshDocks()
-                await self.evaluateDocks()
-                await self.speakStatusIfDue()
+                self.noteFeedFreshness()
+                // Questions and speech run on their own, so this loop never waits on the rider or the voice.
+                self.dropOutdatedPrompt()
+                self.startEvaluation()
             }
         }
     }
 
-    private func arrive() {
+    /// Runs `evaluateDocks` (then a status update, if due) unless the last run is still going,
+    /// for example waiting on an answer.
+    private func startEvaluation() {
+        guard evaluationTask == nil else { return }
+        evaluationRun += 1
+        let run = evaluationRun
+        evaluationTask = Task { @MainActor [weak self] in
+            await self?.evaluateDocks()
+            // endRide or arrive may have dropped this run, and a new ride may have started its own.
+            guard let self, self.evaluationRun == run else { return }
+            self.evaluationTask = nil
+            self.speakStatusIfDue()
+        }
+    }
+
+    /// A "closer dock" question stops mattering once the target itself fills up. End it, so the
+    /// full-dock reroute isn't held up behind it. Not when the rider is keeping a full target: then
+    /// a closer dock opening is exactly what the question is about.
+    private func dropOutdatedPrompt() {
+        guard activePrompt?.kind == .betterDock, let target, !docks.isEmpty, keptTarget?.dockId != target.id,
+              docks.first(where: { $0.id == target.id })?.acceptsReturns != true else { return }
+        voice.cancelQuestion()
+        pendingAnswer?.resolve(.superseded)
+    }
+
+    /// Ends the ride at the target, or at `dock` when the rider docked somewhere else instead.
+    private func arrive(at dock: Dock? = nil) {
         guard let target, phase == .riding else { return }
+        let docked = dock ?? target
         phase = .arrived
+        self.target = docked
         pollTask?.cancel()
+        evaluationTask?.cancel()
+        evaluationTask = nil
         pendingAnswer?.resolve(.declined)
+        voice.cancelQuestion() // no more questions this ride, and the mic stays off
         location.stop()
         navigator.clear()
-        let walk = destination.map { target.coordinate.distance(to: $0.coordinate) } ?? 0
-        Task {
-            await voice.say("You've arrived at \(SpokenText.stationName(target.name)). It has \(SpokenText.openDocks(target.openDocks)). Your destination is a \(SpokenText.walkTime(walk)).")
-        }
+        let walk = destination.map { docked.coordinate.distance(to: $0.coordinate) } ?? 0
+        // An old count isn't worth quoting when the feed can't be reached.
+        let spots = isFeedStale ? "" : " It has \(SpokenText.openDocks(docked.openDocks))."
+        let sentence = dock == nil
+            ? "You've arrived at \(SpokenText.stationName(docked.name)).\(spots) Your destination is a \(SpokenText.walkTime(walk))."
+            : Announcements.dockedElsewhere(docked, walkMeters: walk)
+        voice.say(sentence)
     }
 
     // MARK: Dock data
 
     private func refreshDocks() async {
+        docksLoading += 1
+        defer { docksLoading -= 1 }
         do {
             let snapshot = try await repository.snapshot()
             docks = snapshot.docks
@@ -214,63 +331,105 @@ final class RideSession {
                 target = fresh
             }
         } catch {
+            // Ending the ride cancels a check mid-download; that isn't Citi Bike being down.
+            guard !Task.isCancelled else { return }
+            // Only the ride screen shows this text, and there the poll does retry.
             errorMessage = "Can't reach Citi Bike right now. Retrying."
+        }
+    }
+
+    /// Once the feed has been out of reach for a while, tells the rider once (spoken, or only logged with
+    /// voice off) and marks the counts on screen as old. Says so again when updates are back.
+    private func noteFeedFreshness() {
+        guard phase == .riding, let change = feedFreshness.update(lastUpdate: lastFeedUpdate) else { return }
+        isFeedStale = feedFreshness.isStale
+        switch change {
+        case .wentStale:
+            voice.say(Announcements.feedUnreachable(target: target, hasOldCounts: !docks.isEmpty))
+        case .cameBack:
+            voice.say(Announcements.feedBack)
         }
     }
 
     private func evaluateDocks() async {
         guard phase == .riding, let destination, pendingAnswer == nil, !docks.isEmpty else { return }
         let selector = DockSelector(preferences: preferences)
-        // Whatever happens below, re-list the full docks worth watching for the next check.
+        // The poll keeps replacing `docks` while a question waits on the rider, so decide from one snapshot,
+        // and list the docks to watch from it too: one that was full when asked and opens meanwhile stays watched.
+        let checked = docks
+        var relistWatched = true
         defer {
-            watchedFullIds = Set(selector.fullDocksCloser(than: target, docks: docks, destination: destination.coordinate).map(\.id))
+            if relistWatched {
+                watchedFullIds = Set(selector.fullDocksCloser(than: target, docks: checked, destination: destination.coordinate).map(\.id))
+            }
+        }
+        // The kept dock has room again. Say so (the rider was told it's full), and if it fills up again that's news.
+        if let kept = keptTarget, let reopened = checked.first(where: { $0.id == kept.dockId }), reopened.acceptsReturns {
+            keptTarget = nil
+            if reopened.id == target?.id {
+                lastAnnouncedCount = reopened.openDocks
+                voice.say(Announcements.keptDockOpened(reopened))
+            }
         }
         let decision = selector.evaluate(
             currentTarget: target,
-            docks: docks,
+            docks: checked,
             destination: destination.coordinate,
             riderLocation: riderLocation.map { Coordinate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude) },
             declined: declined,
-            watched: watchedFullIds
+            watched: watchedFullIds,
+            kept: keptTarget
         )
 
         switch decision {
         case .noChange:
-            keepingFullTargetId = nil
-            await announceCountChangeIfNeeded()
+            announceCountChangeIfNeeded()
+
+        case .keepingFullTarget:
+            break // already told; the selector speaks up when something opens
 
         case .noDockAvailable:
             guard !announcedNoDock else { return }
             announcedNoDock = true
-            await voice.say("There are no open docks near \(destination.name) right now. I'll keep checking and tell you when one opens.")
+            voice.say("There are no open docks near \(destination.name) right now. I'll keep checking and tell you when one opens.")
 
         case .initial(let pick, let closerFull):
             await switchTarget(to: pick, announcement: Announcements.initialPick(pick, closerFull: closerFull))
 
         case .targetUnavailable(let old, let replacement):
-            guard keepingFullTargetId != old.id else { return }
             let oldName = SpokenText.stationName(old.name)
+            // A dock that dropped out of the feed has no count to go by (and can't be watched), so don't call it full.
+            let reporting = checked.contains { $0.id == old.id }
+            // Kept because nothing else was open: the rider already heard it's full, and now a dock opened.
+            let alreadyTold = keptTarget?.dockId == old.id
             guard let replacement else {
-                keepingFullTargetId = old.id
-                await voice.say(Announcements.everythingFull(old: old))
+                keptTarget = KeptTarget(dockId: old.id, riderSaidNo: false)
+                voice.say(Announcements.everythingFull(old: old, reporting: reporting))
                 return
             }
             let prompt = ReroutePrompt(
                 kind: .targetFull,
                 replacement: replacement,
-                spokenQuestion: Announcements.targetFull(old: old, replacement: replacement),
-                title: "\(old.name) is \(Announcements.unavailableState(old))",
+                spokenQuestion: alreadyTold
+                    ? Announcements.dockOpened(replacement, whileFull: old, reporting: reporting)
+                    : Announcements.targetFull(old: old, replacement: replacement, reporting: reporting),
+                title: reporting ? "\(old.name) is \(Announcements.unavailableState(old))" : "\(old.name) isn't reporting",
                 detail: "Next closest: \(replacement.dock.name), \(SpokenText.spotsLeft(replacement.dock.openDocks)). Tap Keep to stay on course."
             )
             let outcome = await confirm(prompt)
-            guard phase == .riding else { return } // ride ended while asking
+            guard phase == .riding, !Task.isCancelled else { return } // ride ended while asking
             switch outcome {
             case .accepted, .noAnswer:
                 await switchTarget(to: replacement,
-                                   announcement: Announcements.rerouted(to: replacement, from: old, destination: destination.coordinate))
+                                   announcement: Announcements.rerouted(to: replacement, from: old, destination: destination.coordinate,
+                                                                        reporting: reporting))
             case .declined:
-                keepingFullTargetId = old.id
-                await voice.say("Okay, still heading to \(oldName).")
+                // Keep quiet about this dock from now on, but still offer a closer one if it opens up.
+                keptTarget = KeptTarget(dockId: old.id, riderSaidNo: true)
+                declined.insert(replacement.dock.id)
+                voice.say("Okay, still heading to \(oldName).")
+            case .superseded:
+                break // only closer-dock offers are dropped this way
             }
 
         case .betterDockAvailable(let current, let better, let wasFull):
@@ -283,48 +442,73 @@ final class RideSession {
                 detail: "\(SpokenText.spotsLeft(better.dock.openDocks)), \(SpokenText.distance(better.walkMeters)) from your destination. Switch?"
             )
             let outcome = await confirm(prompt)
-            guard phase == .riding else { return } // ride ended while asking
+            guard phase == .riding, !Task.isCancelled else { return } // ride ended while asking
             switch outcome {
             case .accepted:
                 await switchTarget(to: better, announcement: "Switching to \(newName).")
             case .declined:
                 declined.insert(better.dock.id)
-                await voice.say("Okay, keeping \(SpokenText.stationName(current.dock.name)).")
+                voice.say("Okay, keeping \(SpokenText.stationName(current.dock.name)).")
             case .noAnswer:
                 declined.insert(better.dock.id)
+            case .superseded:
+                // The target filled while asking: deal with that now rather than at the next check,
+                // which also re-lists the docks to watch from the fresh snapshot.
+                relistWatched = false
+                await evaluateDocks()
             }
         }
     }
 
     private func switchTarget(to pick: DockCandidate, announcement: String) async {
         target = pick.dock
+        // Drop the old route now so nothing keeps steering toward the old dock if the new one doesn't load.
+        navigator.clear()
+        route = nil
+        routeError = nil
         declined = []
-        keepingFullTargetId = nil
+        keptTarget = nil
         announcedNoDock = false
         lastAnnouncedCount = pick.dock.openDocks
         lastStatusAt = Date()
 
-        await calculateRoute()
+        let outcome = await calculateRoute()
+        guard phase == .riding else { return } // ended or arrived while directions loaded
         var speech = announcement
-        if preferences.speakDirections, let first = navigator.firstInstruction {
-            speech += " \(first)."
+        if preferences.speakDirections, outcome == .failed {
+            let dockLocation = CLLocation(latitude: pick.dock.coordinate.latitude, longitude: pick.dock.coordinate.longitude)
+            speech += " " + Announcements.noDirections(dockMeters: riderLocation.map { $0.distance(from: dockLocation) })
         }
-        await voice.say(speech)
+        voice.say(speech)
+        if preferences.speakDirections, outcome == .ready, let first = navigator.firstInstruction {
+            sayFirstTurn("\(first).")
+        }
     }
 
-    private func announceCountChangeIfNeeded() async {
+    /// The new route's first turn, said after the dock announcement as its own line. A turn call cutting
+    /// the announcement short means the rider is already at a turn, so the line is dropped rather than said late.
+    private func sayFirstTurn(_ text: String) {
+        let route = navigator.route
+        voice.say(text) { [weak self] in
+            guard let self else { return false }
+            return self.phase == .riding && self.navigator.route === route && !self.navigator.hasAnnouncedTurn
+        }
+    }
+
+    private func announceCountChangeIfNeeded() {
         guard let target else { return }
         let now = target.openDocks
         let previous = lastAnnouncedCount
         lastAnnouncedCount = now
         guard let previous,
               let sentence = Announcements.spotsChanged(target, from: previous, lowThreshold: preferences.lowDockThreshold) else { return }
-        await voice.say(sentence)
+        voice.say(sentence)
     }
 
-    private func speakStatusIfDue() async {
+    private func speakStatusIfDue() {
         let interval = preferences.statusIntervalSeconds
-        guard interval > 0, phase == .riding, pendingAnswer == nil, let target,
+        // Not from old counts: the rider was told the feed is out of reach, and hears again once it's back.
+        guard interval > 0, phase == .riding, pendingAnswer == nil, !isFeedStale, let target,
               Date().timeIntervalSince(lastStatusAt) >= interval else { return }
         lastStatusAt = Date()
         var sentence = "\(SpokenText.stationName(target.name)) has \(SpokenText.openDocks(target.openDocks))."
@@ -332,7 +516,7 @@ final class RideSession {
             let meters = riderLocation.distance(from: CLLocation(latitude: target.coordinate.latitude, longitude: target.coordinate.longitude))
             sentence += " It's \(SpokenText.distance(meters)) away."
         }
-        await voice.say(sentence)
+        voice.say(sentence)
     }
 
     // MARK: Confirmation
@@ -348,7 +532,9 @@ final class RideSession {
         }
 
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            // Already answered or the ride ended: don't ask at all. Nothing else runs between this check and
+            // the question going into the voice queue, so a later End ride or tap drops it from there.
+            guard let self, self.pendingAnswer === resolver, !resolver.isResolved, self.phase == .riding else { return }
             let answer = await self.voice.ask(prompt.spokenQuestion, listenFor: self.preferences.listenSeconds)
             switch answer {
             case .yes:
@@ -356,9 +542,9 @@ final class RideSession {
             case .no:
                 resolver.resolve(.declined)
             case .noResponse, .unavailable:
-                if !prompt.switchesByDefault {
-                    // Leave the buttons up a little longer for a tap before giving up.
-                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                let wait = ReroutePrompt.tapWindow(for: prompt.kind, after: answer)
+                if wait > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 }
                 resolver.resolve(.noAnswer)
             }
@@ -374,7 +560,8 @@ final class RideSession {
     /// From the on-screen buttons or the notification actions.
     func answerPrompt(id: UUID, accepted: Bool) {
         guard activePrompt?.id == id, let pendingAnswer else { return }
-        voice.cancelListening()
+        // Stop asking now: no rest of the question, and no listening.
+        voice.cancelQuestion()
         pendingAnswer.resolve(accepted ? .accepted : .declined)
     }
 
@@ -384,48 +571,120 @@ final class RideSession {
         riderLocation = fix
         guard phase == .riding, let target else { return }
 
-        let dockLocation = CLLocation(latitude: target.coordinate.latitude, longitude: target.coordinate.longitude)
-        if fix.distance(from: dockLocation) <= Self.arrivalMeters {
+        let sample = ArrivalTracker.Fix(coordinate: Coordinate(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude),
+                                        speed: fix.speed, time: fix.timestamp)
+        switch arrival.update(sample, target: target, stations: docks) {
+        case .arrived:
             arrive()
             return
+        case .dockedElsewhere(let dock):
+            arrive(at: dock)
+            return
+        case .stillRiding:
+            break
         }
 
         switch navigator.update(location: fix) {
         case .instruction(let text)?:
             if preferences.speakDirections {
-                Task { await voice.say(text) }
+                sayDirection(text)
             }
         case .offRoute?:
+            // Off the line after stopping at a station means walking away from a docked bike, not a wrong turn.
+            guard !arrival.mayHaveDocked else { break }
             Task {
-                await calculateRoute()
-                if preferences.speakDirections, let first = navigator.firstInstruction {
-                    await voice.say("Recalculating. \(first).")
-                }
+                let outcome = await calculateRoute()
+                // If it didn't load, the next off-route check tries again.
+                guard outcome == .ready, preferences.speakDirections, let first = navigator.firstInstruction else { return }
+                sayDirection("Recalculating. \(first).")
             }
         case nil:
             break
         }
+
+        // Directions didn't load (weak signal, or no fix yet), so try again every so often.
+        if route == nil, pendingAnswer == nil, routesInFlight == 0,
+           Date().timeIntervalSince(lastRouteAttempt) >= Self.routeRetrySeconds {
+            lastRouteAttempt = Date()
+            Task {
+                let outcome = await calculateRoute()
+                guard outcome == .ready, preferences.speakDirections, let first = navigator.firstInstruction else { return }
+                sayDirection("Directions are ready. \(first).")
+            }
+        }
     }
 
-    private func calculateRoute() async {
-        guard let target else { return }
+    /// Speaks a turn instruction now, ahead of other speech, or not at all if it can't be said
+    /// promptly or its route has been replaced by then.
+    private func sayDirection(_ text: String) {
+        let route = navigator.route
+        voice.sayDirection(text) { [weak self] in
+            guard let self else { return false }
+            return self.phase == .riding && self.navigator.route === route
+        }
+    }
+
+    @discardableResult
+    private func calculateRoute() async -> RouteOutcome {
+        guard let target else { return .skipped }
         routeRequest += 1
         let request = routeRequest
+        lastRouteAttempt = Date()
+        // Without precise location there's nothing to route from; locationNotice says why.
+        guard location.access != .denied, location.access != .approximate else { return .skipped }
+        routesInFlight += 1
+        defer { routesInFlight -= 1 }
         guard let origin = await location.currentLocation() else {
-            errorMessage = "Waiting for your location."
-            return
+            guard request == routeRequest else { return .skipped }
+            // An off-route recalculation that fails keeps the route it had, which still works; no error for that.
+            if navigator.route == nil { routeError = "Waiting for GPS to get directions." }
+            return .failed
         }
         do {
             let dock = CLLocationCoordinate2D(latitude: target.coordinate.latitude, longitude: target.coordinate.longitude)
             let newRoute = try await navigator.calculate(from: origin.coordinate, to: dock)
-            // A newer request (for example after switching docks) owns the route now.
-            guard request == routeRequest, self.target?.id == target.id else { return }
+            // A newer request (for example after switching docks) owns the route now, or the ride is over.
+            guard request == routeRequest, phase == .riding, self.target?.id == target.id else { return .skipped }
             navigator.start(newRoute)
             route = newRoute
+            routeError = nil
+            return .ready
         } catch {
-            if request == routeRequest {
-                errorMessage = "Couldn't get directions to \(target.name)."
-            }
+            guard request == routeRequest else { return .skipped }
+            if navigator.route == nil { routeError = "Couldn't get directions to \(target.name). Retrying." }
+            return .failed
+        }
+    }
+
+    /// Directions and arrival need precise location. Says so on screen, and out loud once per ride.
+    private func locationAccessChanged() {
+        let access = location.access
+        locationNotice = Self.locationNotice(for: access)
+        guard phase == .riding else { return }
+        switch access {
+        case .denied, .approximate:
+            guard spokenLocationAccess != access else { return }
+            spokenLocationAccess = access
+            let what = access == .denied ? "Location is off" : "Precise Location is off"
+            voice.say("\(what) for Dock Rider, so I can't give directions or tell when you've arrived. "
+                      + "Tap End ride once you've docked. I'll still keep you posted on docks.")
+        case .precise:
+            // Get directions with the next fix rather than waiting out the retry pause.
+            spokenLocationAccess = nil
+            lastRouteAttempt = .distantPast
+        case .notDetermined:
+            break
+        }
+    }
+
+    private static func locationNotice(for access: LocationAccess) -> String? {
+        switch access {
+        case .denied:
+            return "Location is off for Dock Rider, so there are no directions and rides don't end on their own. Dock updates still work."
+        case .approximate:
+            return "Precise Location is off for Dock Rider, so there are no directions and rides don't end on their own. Dock updates still work."
+        case .precise, .notDetermined:
+            return nil
         }
     }
 
