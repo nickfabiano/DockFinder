@@ -32,7 +32,7 @@ targets:
     info:
       path: DockRider/Info.plist
       properties:
-        CFBundleDisplayName: Dock Rider
+        CFBundleDisplayName: Dock Finder
         # Plain brand navy while the app starts, so the opening animation (LaunchView) picks up seamlessly.
         UILaunchScreen:
           UIColorName: BrandNavy
@@ -43,12 +43,12 @@ targets:
         UIBackgroundModes: [audio, location]
         # The ride on the Lock Screen and in the Dynamic Island (DockRiderWidgets).
         NSSupportsLiveActivities: true
-        NSLocationWhenInUseUsageDescription: Dock Rider uses your location to give directions to an open Citi Bike dock and to notice when a better one opens up.
+        NSLocationWhenInUseUsageDescription: Dock Finder uses your location to give directions to an open Citi Bike dock and to notice when a better one opens up.
         # Shown when Precise Location is off and a ride starts (LocationService.precisePurposeKey).
         NSLocationTemporaryUsageDescriptionDictionary:
-          Ride: Dock Rider needs your exact location for turn-by-turn directions and to notice when you reach your dock.
-        NSMicrophoneUsageDescription: Dock Rider listens for a quick "yes" or "no" when it asks whether to reroute you.
-        NSSpeechRecognitionUsageDescription: Dock Rider turns your spoken "yes" or "no" into an answer so you can confirm reroutes without touching your phone.
+          Ride: Dock Finder needs your exact location for turn-by-turn directions and to notice when you reach your dock.
+        NSMicrophoneUsageDescription: Dock Finder listens for a quick "yes" or "no" when it asks whether to reroute you.
+        NSSpeechRecognitionUsageDescription: Dock Finder turns your spoken "yes" or "no" into an answer so you can confirm reroutes without touching your phone.
   DockRiderWidgets:
     type: app-extension
     platform: iOS
@@ -62,7 +62,7 @@ targets:
     info:
       path: DockRiderWidgets/Info.plist
       properties:
-        CFBundleDisplayName: Dock Rider
+        CFBundleDisplayName: Dock Finder
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   DockRiderTests:

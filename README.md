@@ -1,7 +1,9 @@
-# Dock Rider
+# Dock Finder
 
 An iPhone app that rides with you to the open Citi Bike dock closest to where you're going,
 keeps watching live dock status, and talks you through changes so you don't have to look at the screen.
+
+The app was first called Dock Rider, and the Xcode project, targets and folders keep that name (`DockRider`).
 
 ## What it does
 
@@ -30,7 +32,7 @@ keeps watching live dock status, and talks you through changes so you don't have
   Tapping it sends you to the next closest open dock. For the rest of the ride the spots that dock showed don't
   count, until Citi Bike flags a broken dock there or it shows no open spots; a spot that opens up later does count.
 - **On the Lock Screen and in the Dynamic Island** (a Live Activity): your dock, its open spots and the next turn,
-  without unlocking. It goes away when the ride ends. Turn it off under Settings > Dock Rider > Live Activities.
+  without unlocking. It goes away when the ride ends. Turn it off under Settings > Dock Finder > Live Activities.
 - **Spoken status:** a short update every few minutes ("… has 6 open spots. It's 0.4 miles away."), a heads-up when
   your dock drops to its last couple of spots, and an arrival message with the walk to your destination.
 - **Works with your music.** Music keeps playing. When the app talks or listens, it lowers the music for a moment
@@ -113,7 +115,7 @@ turn timing and arrival, plan screen messages).
 | `DockRider/Services/RideLiveActivity.swift` | Starts, updates and ends the ride's Live Activity |
 | `DockRider/Views/` | Plan screen, ride screen, settings |
 | `DockRiderWidgets/` | Widget extension that draws the Live Activity on the Lock Screen and in the Dynamic Island |
-| `Shared/` | Code in both the app and the widget extension: the logo and what the Live Activity shows |
+| `Shared/` | Code in both the app and the widget extension: the dachshund's outlines (`Dachshund.swift`), the logo and what the Live Activity shows |
 
 Dock data comes from Citi Bike's public GBFS feed
 (`https://gbfs.lyft.com/gbfs/2.3/bkn/en/station_status.json`), no API key needed.
