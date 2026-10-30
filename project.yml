@@ -19,6 +19,10 @@ targets:
     platform: iOS
     sources:
       - DockRider
+      - Shared
+    dependencies:
+      # Embedded in the app; draws the ride on the Lock Screen and in the Dynamic Island.
+      - target: DockRiderWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nickfabiano.dockfinder
@@ -37,12 +41,30 @@ targets:
         # Keeps tracking docks, giving directions and talking while the screen is off
         # or another app (like Music or Spotify) is in front.
         UIBackgroundModes: [audio, location]
+        # The ride on the Lock Screen and in the Dynamic Island (DockRiderWidgets).
+        NSSupportsLiveActivities: true
         NSLocationWhenInUseUsageDescription: Dock Rider uses your location to give directions to an open Citi Bike dock and to notice when a better one opens up.
         # Shown when Precise Location is off and a ride starts (LocationService.precisePurposeKey).
         NSLocationTemporaryUsageDescriptionDictionary:
           Ride: Dock Rider needs your exact location for turn-by-turn directions and to notice when you reach your dock.
         NSMicrophoneUsageDescription: Dock Rider listens for a quick "yes" or "no" when it asks whether to reroute you.
         NSSpeechRecognitionUsageDescription: Dock Rider turns your spoken "yes" or "no" into an answer so you can confirm reroutes without touching your phone.
+  DockRiderWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - DockRiderWidgets
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickfabiano.dockfinder.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: DockRiderWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Dock Rider
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   DockRiderTests:
     type: bundle.unit-test
     platform: iOS

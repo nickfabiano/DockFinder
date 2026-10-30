@@ -48,6 +48,11 @@ struct TurnByTurn {
         return "In \(SpokenText.distance(first.distance, locale: locale)), \(Self.lowercasedFirst(first.instructions))"
     }
 
+    /// The next maneuver the rider hasn't reached yet.
+    var upcoming: Step? {
+        nextIndex < maneuvers.count ? maneuvers[nextIndex] : nil
+    }
+
     /// Call with each new position. Returns what to say, if anything: a heads-up about 150 m before
     /// a maneuver, then the maneuver itself about 35 m before it.
     mutating func update(rider: Coordinate, locale: Locale = .current) -> String? {

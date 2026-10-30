@@ -86,6 +86,7 @@ final class RideSession {
     @ObservationIgnored private let repository = DockRepository()
     @ObservationIgnored private let navigator = RouteNavigator()
     @ObservationIgnored private let voice = VoiceAssistant()
+    @ObservationIgnored private let liveActivity = RideLiveActivity()
     /// Observed so the planning screen updates when live dock status arrives. These are the feed's docks
     /// with the spots of docks the rider found broken taken off.
     private var docks: [Dock] = []
@@ -232,6 +233,9 @@ final class RideSession {
         phase = .riding
         target = nil
         route = nil
+        if let destination {
+            liveActivity.start(destination: destination.name, state: activityState)
+        }
         declined = []
         keptTarget = nil
         watchedFullIds = []
@@ -273,6 +277,7 @@ final class RideSession {
         arrivedWatch = nil
         canReportBroken = false
         brokenDocks = BrokenDocks()
+        liveActivity.end()
         pendingAnswer?.resolve(.declined)
         voice.stopAll()
         location.stop()
@@ -353,8 +358,10 @@ final class RideSession {
             // GPS stays on while the rider is at the dock, to notice them walking off. Until then they can say it's broken.
             canReportBroken = true
             watchArrival()
+            syncLiveActivity()
         } else {
             location.stop()
+            liveActivity.end()
         }
         let walk = destination.map { docked.coordinate.distance(to: $0.coordinate) } ?? 0
         // An old count isn't worth quoting when the feed can't be reached.
@@ -381,6 +388,7 @@ final class RideSession {
         arrivedWatch?.cancel()
         arrivedWatch = nil
         location.stop()
+        liveActivity.end()
     }
 
     /// The rider is at the target and it won't take the bike. Its spots stop counting for the rest of the ride,
@@ -403,6 +411,7 @@ final class RideSession {
         // A fresh tracker, so walking the bike over to the next dock isn't mistaken for having docked here.
         arrival = ArrivalTracker()
         location.startRide()
+        syncLiveActivity()
 
         await refreshDocks()
         guard phase == .riding else { return } // ended while the feed loaded
@@ -437,6 +446,7 @@ final class RideSession {
             if let current = target, let fresh = docks.first(where: { $0.id == current.id }) {
                 target = fresh
             }
+            syncLiveActivity()
         } catch {
             // Ending the ride cancels a check mid-download; that isn't Citi Bike being down.
             guard !Task.isCancelled else { return }
@@ -450,6 +460,7 @@ final class RideSession {
     private func noteFeedFreshness() {
         guard phase == .riding, let change = feedFreshness.update(lastUpdate: lastFeedUpdate) else { return }
         isFeedStale = feedFreshness.isStale
+        syncLiveActivity()
         switch change {
         case .wentStale:
             voice.say(Announcements.feedUnreachable(target: target, hasOldCounts: !docks.isEmpty))
@@ -579,8 +590,10 @@ final class RideSession {
         lastAnnouncedCount = pick.dock.openDocks
         lastStatusAt = Date()
 
+        syncLiveActivity()
         let outcome = await calculateRoute()
         guard phase == .riding else { return } // ended or arrived while directions loaded
+        syncLiveActivity()
         var speech = announcement
         if preferences.speakDirections, outcome == .failed {
             let dockLocation = CLLocation(latitude: pick.dock.coordinate.latitude, longitude: pick.dock.coordinate.longitude)
@@ -717,6 +730,8 @@ final class RideSession {
         case nil:
             break
         }
+        // A turn just called moves the Lock Screen on to the next one.
+        syncLiveActivity()
 
         // Directions didn't load (weak signal, or no fix yet), so try again every so often.
         if route == nil, pendingAnswer == nil, routesInFlight == 0,
@@ -776,6 +791,7 @@ final class RideSession {
             navigator.start(newRoute)
             route = newRoute
             routeError = nil
+            syncLiveActivity()
             return .ready
         } catch {
             guard request == routeRequest else { return .skipped }
@@ -814,6 +830,18 @@ final class RideSession {
         case .precise, .notDetermined:
             return nil
         }
+    }
+
+    // MARK: Lock Screen
+
+    private var activityState: RideActivityAttributes.ContentState {
+        RideActivityAttributes.ContentState(phase: phase, target: target, nextTurn: navigator.nextTurn, countIsOld: isFeedStale)
+    }
+
+    /// Brings the Lock Screen and Dynamic Island up to date. Cheap when nothing changed.
+    private func syncLiveActivity() {
+        guard phase != .planning else { return }
+        liveActivity.update(activityState)
     }
 
     private func appendLog(_ text: String) {
