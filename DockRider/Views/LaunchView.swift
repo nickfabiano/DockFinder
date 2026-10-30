@@ -1,26 +1,24 @@
 import SwiftUI
 
 extension Color {
-    /// The logo's orange, also the launch screen's background (Assets.xcassets/BrandOrange).
-    static let brandOrange = Color("BrandOrange")
+    /// The logo's navy, also the launch screen's background (Assets.xcassets/BrandNavy).
+    static let brandNavy = Color("BrandNavy")
 }
 
-/// Plays once when the app opens: the wheel's arrow draws itself, its head pops in, the wheel
-/// turns, and the name fades in. It sits over the app, lets taps through, and calls `onFinished`.
+/// Plays once when the app opens: the arrow drops into the open dock, the dock lights up, and the
+/// name fades in. It sits over the app, lets taps through, and calls `onFinished`.
 struct LaunchView: View {
     var onFinished: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drawn: CGFloat = 0
-    @State private var headScale: CGFloat = 0
-    @State private var turn: Double = 0
+    @State private var arrowLanded = false
+    @State private var dockLit = false
     @State private var showsName = false
 
     var body: some View {
         ZStack {
-            Color.brandOrange.ignoresSafeArea()
+            Color.brandNavy.ignoresSafeArea()
             VStack(spacing: 18) {
-                RerouteWheelMark(size: 132, drawn: drawn, headScale: headScale)
-                    .rotationEffect(.degrees(turn), anchor: RerouteWheelMark.hub)
+                OpenDockMark(size: 132, arrowDrop: arrowLanded ? 0 : 1, slotFill: dockLit ? 1 : 0)
                 Text("Dock Rider")
                     .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(.white)
@@ -35,115 +33,77 @@ struct LaunchView: View {
 
     private func play() async {
         if reduceMotion {
-            drawn = 1
-            headScale = 1
+            arrowLanded = true
             showsName = true
             try? await Task.sleep(for: .milliseconds(600))
         } else {
-            withAnimation(.easeOut(duration: 0.55)) { drawn = 1 }
-            try? await Task.sleep(for: .milliseconds(450))
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { headScale = 1 }
-            withAnimation(.easeInOut(duration: 0.7).delay(0.05)) { turn = 360 }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { arrowLanded = true }
+            try? await Task.sleep(for: .milliseconds(300))
+            withAnimation(.easeOut(duration: 0.12)) { dockLit = true }
             try? await Task.sleep(for: .milliseconds(150))
+            withAnimation(.easeOut(duration: 0.6)) { dockLit = false }
             withAnimation(.easeOut(duration: 0.35)) { showsName = true }
-            try? await Task.sleep(for: .milliseconds(700))
+            try? await Task.sleep(for: .milliseconds(800))
         }
         onFinished()
     }
 }
 
-/// The logo: a bike wheel whose rim is a turning arrow. Drawn on the same 100-point grid as the
-/// app icon (Assets.xcassets/AppIcon) and scaled to `size`.
-struct RerouteWheelMark: View {
-    static let hub = UnitPoint(x: 0.5, y: 0.52)
+/// The logo: three dock posts with the middle one open, and an arrow pointing into it. Drawn on
+/// the same 100-point grid as the app icon (Assets.xcassets/AppIcon) and scaled to `size`.
+struct OpenDockMark: View {
+    static let lime = Color(red: 185 / 255, green: 242 / 255, blue: 76 / 255)
+    static let post = Color(red: 86 / 255, green: 97 / 255, blue: 122 / 255)
 
     var size: CGFloat
-    /// How much of the rim is drawn, from 0 to 1.
-    var drawn: CGFloat = 1
-    /// The arrowhead's scale, from 0 to 1.
-    var headScale: CGFloat = 1
-    var color: Color = .white
+    /// How far the arrow is lifted out of place, from 0 (in place) to 1 (lifted and hidden).
+    var arrowDrop: CGFloat = 0
+    /// How much the open dock is filled in, from 0 (outline only) to 1 (lit).
+    var slotFill: Double = 0
 
     var body: some View {
         let unit = size / 100
         ZStack {
-            WheelRim()
-                .trim(from: 0, to: drawn)
-                .stroke(color, style: StrokeStyle(lineWidth: 7 * unit, lineCap: .round, lineJoin: .round))
-            ArrowHead()
-                .fill(color)
-                .overlay(ArrowHead().stroke(color, style: StrokeStyle(lineWidth: 2 * unit, lineJoin: .round)))
-                .scaleEffect(headScale, anchor: UnitPoint(x: WheelRim.end.x / 100, y: WheelRim.end.y / 100))
-            WheelSpokes()
-                .stroke(color, style: StrokeStyle(lineWidth: 2.2 * unit, lineCap: .round))
-            Circle()
-                .fill(color)
-                .frame(width: 9 * unit, height: 9 * unit)
-                .position(x: 50 * unit, y: 52 * unit)
+            GridRoundedRect(x: 20, y: 44, width: 13, height: 34, radius: 6.5).fill(Self.post)
+            GridRoundedRect(x: 67, y: 44, width: 13, height: 34, radius: 6.5).fill(Self.post)
+            GridRoundedRect(x: 16, y: 80, width: 68, height: 5, radius: 2.5).fill(Self.post)
+            GridRoundedRect.openDock.fill(Self.lime).opacity(slotFill)
+            GridRoundedRect.openDock.stroke(Self.lime, lineWidth: 3.6 * unit)
+            Chevron()
+                .stroke(Self.lime, style: StrokeStyle(lineWidth: 6 * unit, lineCap: .round, lineJoin: .round))
+                .offset(y: -36 * unit * arrowDrop)
+                .opacity(Double(1 - arrowDrop))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
 
-/// The rim: 300° of a circle around the hub, leaving a gap at the top for the arrowhead.
-/// Angles are degrees clockwise from 3 o'clock, as in the icon's artwork.
-private struct WheelRim: Shape {
-    static let center = CGPoint(x: 50, y: 52)
-    static let radius: CGFloat = 24
-    static let startAngle = -50.0
-    static let endAngle = 250.0
-    static var end: CGPoint { point(at: endAngle) }
+/// A rounded rectangle placed on the logo's 100-point grid.
+private struct GridRoundedRect: Shape {
+    static let openDock = GridRoundedRect(x: 43.5, y: 44, width: 13, height: 34, radius: 6.5)
 
-    static func point(at degrees: Double) -> CGPoint {
-        let radians = degrees * .pi / 180
-        return CGPoint(x: center.x + radius * CGFloat(cos(radians)), y: center.y + radius * CGFloat(sin(radians)))
-    }
+    var x: CGFloat
+    var y: CGFloat
+    var width: CGFloat
+    var height: CGFloat
+    var radius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        // Plotted point by point, so the arc can't flip direction the way addArc(clockwise:) can.
-        let points = stride(from: Self.startAngle, through: Self.endAngle, by: 2).map { rect.grid(Self.point(at: $0)) }
-        var path = Path()
-        path.addLines(points)
-        return path
+        let scale = rect.width / 100
+        return Path(roundedRect: CGRect(x: rect.minX + x * scale, y: rect.minY + y * scale,
+                                        width: width * scale, height: height * scale),
+                    cornerRadius: radius * scale, style: .circular)
     }
 }
 
-/// The arrowhead at the rim's end, pointing clockwise across the gap.
-private struct ArrowHead: Shape {
+/// The arrow: a chevron pointing down into the open dock.
+private struct Chevron: Shape {
     func path(in rect: CGRect) -> Path {
-        let end = WheelRim.end
-        let radians = WheelRim.endAngle * .pi / 180
-        let forward = CGPoint(x: -CGFloat(sin(radians)), y: CGFloat(cos(radians)))
-        let across = CGPoint(x: CGFloat(cos(radians)), y: CGFloat(sin(radians)))
+        let scale = rect.width / 100
+        let points: [(CGFloat, CGFloat)] = [(39, 20), (50, 31), (61, 20)]
         var path = Path()
-        path.addLines([
-            rect.grid(CGPoint(x: end.x + 9 * forward.x, y: end.y + 9 * forward.y)),
-            rect.grid(CGPoint(x: end.x - 7 * across.x, y: end.y - 7 * across.y)),
-            rect.grid(CGPoint(x: end.x + 7 * across.x, y: end.y + 7 * across.y)),
-        ])
-        path.closeSubpath()
+        path.addLines(points.map { CGPoint(x: rect.minX + $0.0 * scale, y: rect.minY + $0.1 * scale) })
         return path
-    }
-}
-
-/// Six spokes from the hub, stopping short of the rim.
-private struct WheelSpokes: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        for degrees in stride(from: 90.0, to: 450.0, by: 60) {
-            let radians = degrees * .pi / 180
-            path.move(to: rect.grid(WheelRim.center))
-            path.addLine(to: rect.grid(CGPoint(x: WheelRim.center.x + 18.5 * CGFloat(cos(radians)),
-                                               y: WheelRim.center.y + 18.5 * CGFloat(sin(radians)))))
-        }
-        return path
-    }
-}
-
-private extension CGRect {
-    /// A point on the logo's 100-point grid, placed in this rect.
-    func grid(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: minX + point.x * width / 100, y: minY + point.y * height / 100)
     }
 }

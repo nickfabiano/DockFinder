@@ -29,9 +29,9 @@ targets:
       path: DockRider/Info.plist
       properties:
         CFBundleDisplayName: Dock Rider
-        # Plain brand orange while the app starts, so the opening animation (LaunchView) picks up seamlessly.
+        # Plain brand navy while the app starts, so the opening animation (LaunchView) picks up seamlessly.
         UILaunchScreen:
-          UIColorName: BrandOrange
+          UIColorName: BrandNavy
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
         # Keeps tracking docks, giving directions and talking while the screen is off

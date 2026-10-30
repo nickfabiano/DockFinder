@@ -3,34 +3,36 @@ import XCTest
 @testable import DockRider
 
 /// Renders the logo the opening animation draws and checks it matches the app icon's artwork:
-/// rim, hub and gap where the icon has them, and the rim drawing itself clockwise from the gap.
+/// grey docks, the open one outlined in lime, and the arrow above it.
 @MainActor
 final class LogoTests: XCTestCase {
-    func testFullLogoHasRimHubAndGap() throws {
-        let image = try render(drawn: 1)
-        XCTAssertTrue(isWhite(image, x: 50, y: 52), "hub")
-        XCTAssertTrue(isWhite(image, x: 74, y: 52), "rim at 3 o'clock")
-        XCTAssertTrue(isWhite(image, x: 50, y: 76), "rim at 6 o'clock")
-        XCTAssertTrue(isWhite(image, x: 26, y: 52), "rim at 9 o'clock")
-        XCTAssertFalse(isWhite(image, x: 58, y: 29), "gap at the top, between the arrowhead and the rim's start")
-        XCTAssertFalse(isWhite(image, x: 8, y: 8), "background")
+    private enum Paint { case lime, post, background, other }
+
+    func testLogoMatchesTheAppIcon() throws {
+        let image = try render(OpenDockMark(size: 100))
+        XCTAssertEqual(paint(image, x: 26.5, y: 61), .post, "left dock")
+        XCTAssertEqual(paint(image, x: 73.5, y: 61), .post, "right dock")
+        XCTAssertEqual(paint(image, x: 50, y: 82.5), .post, "base")
+        XCTAssertEqual(paint(image, x: 43.5, y: 61), .lime, "open dock's outline")
+        XCTAssertEqual(paint(image, x: 50, y: 61), .background, "open dock is empty")
+        XCTAssertEqual(paint(image, x: 50, y: 30), .lime, "arrow")
+        XCTAssertEqual(paint(image, x: 8, y: 8), .background, "background")
     }
 
-    func testRimDrawsClockwiseFromTheGap() throws {
-        // Half of the 300° rim runs from just right of the gap, down the right side, to the bottom.
-        let image = try render(drawn: 0.5)
-        XCTAssertTrue(isWhite(image, x: 74, y: 52), "the right side is drawn first")
-        XCTAssertFalse(isWhite(image, x: 26, y: 52), "the left side isn't drawn yet")
+    func testArrowStartsLiftedAndTheDockLightsUp() throws {
+        let image = try render(OpenDockMark(size: 100, arrowDrop: 1, slotFill: 1))
+        XCTAssertEqual(paint(image, x: 50, y: 30), .background, "arrow is lifted out of place and hidden")
+        XCTAssertEqual(paint(image, x: 50, y: 61), .lime, "open dock is lit")
     }
 
-    private func render(drawn: CGFloat) throws -> CGImage {
-        let renderer = ImageRenderer(content: RerouteWheelMark(size: 100, drawn: drawn).background(Color.black))
+    private func render(_ mark: OpenDockMark) throws -> CGImage {
+        let renderer = ImageRenderer(content: mark.background(Color.black))
         renderer.scale = 2
         return try XCTUnwrap(renderer.cgImage)
     }
 
-    /// Whether the pixel at (x, y) on the logo's 100-point grid is white rather than background.
-    private func isWhite(_ image: CGImage, x: CGFloat, y: CGFloat) -> Bool {
+    /// What's drawn at (x, y) on the logo's 100-point grid.
+    private func paint(_ image: CGImage, x: CGFloat, y: CGFloat) -> Paint {
         let scale = CGFloat(image.width) / 100
         var pixel = [UInt8](repeating: 0, count: 4)
         pixel.withUnsafeMutableBytes { buffer in
@@ -41,6 +43,10 @@ final class LogoTests: XCTestCase {
             let height = CGFloat(image.height)
             context.draw(image, in: CGRect(x: -x * scale, y: y * scale + 1 - height, width: CGFloat(image.width), height: height))
         }
-        return pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200
+        let (r, g, b) = (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
+        if r < 30, g < 30, b < 30 { return .background }
+        if abs(r - 185) < 25, abs(g - 242) < 25, abs(b - 76) < 25 { return .lime }
+        if abs(r - 86) < 25, abs(g - 97) < 25, abs(b - 122) < 25 { return .post }
+        return .other
     }
 }
