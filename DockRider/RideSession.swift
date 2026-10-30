@@ -822,7 +822,7 @@ final class RideSession {
             guard spokenLocationAccess != access else { return }
             spokenLocationAccess = access
             let what = access == .denied ? "Location is off" : "Precise Location is off"
-            voice.say("\(what) for Dock Rider, so I can't give directions or tell when you've arrived. "
+            voice.say("\(what) for Dock Finder, so I can't give directions or tell when you've arrived. "
                       + "Tap End ride once you've docked. I'll still keep you posted on docks.")
         case .precise:
             // Get directions with the next fix rather than waiting out the retry pause.
@@ -836,9 +836,9 @@ final class RideSession {
     private static func locationNotice(for access: LocationAccess) -> String? {
         switch access {
         case .denied:
-            return "Location is off for Dock Rider, so there are no directions and rides don't end on their own. Dock updates still work."
+            return "Location is off for Dock Finder, so there are no directions and rides don't end on their own. Dock updates still work."
         case .approximate:
-            return "Precise Location is off for Dock Rider, so there are no directions and rides don't end on their own. Dock updates still work."
+            return "Precise Location is off for Dock Finder, so there are no directions and rides don't end on their own. Dock updates still work."
         case .precise, .notDetermined:
             return nil
         }
