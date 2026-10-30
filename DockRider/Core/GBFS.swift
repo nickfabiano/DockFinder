@@ -55,6 +55,8 @@ struct StationInformation: Decodable, Equatable {
 struct StationStatus: Decodable, Equatable {
     let stationId: String
     let numBikesAvailable: Int
+    /// E-bikes ready to rent, counted in `numBikesAvailable` too. Not every feed has it.
+    let numEbikesAvailable: Int?
     let numDocksAvailable: Int
     /// Docks Citi Bike knows are broken. Not every feed has it.
     let numDocksDisabled: Int?
@@ -66,6 +68,7 @@ struct StationStatus: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case stationId = "station_id"
         case numBikesAvailable = "num_bikes_available"
+        case numEbikesAvailable = "num_ebikes_available"
         case numDocksAvailable = "num_docks_available"
         case numDocksDisabled = "num_docks_disabled"
         case isInstalled = "is_installed"
@@ -74,11 +77,12 @@ struct StationStatus: Decodable, Equatable {
         case lastReported = "last_reported"
     }
 
-    init(stationId: String, numBikesAvailable: Int, numDocksAvailable: Int, numDocksDisabled: Int? = nil,
+    init(stationId: String, numBikesAvailable: Int, numEbikesAvailable: Int? = nil, numDocksAvailable: Int, numDocksDisabled: Int? = nil,
          isInstalled: Bool = true, isRenting: Bool = true, isReturning: Bool = true,
          lastReported: Date? = nil) {
         self.stationId = stationId
         self.numBikesAvailable = numBikesAvailable
+        self.numEbikesAvailable = numEbikesAvailable
         self.numDocksAvailable = numDocksAvailable
         self.numDocksDisabled = numDocksDisabled
         self.isInstalled = isInstalled
@@ -91,6 +95,7 @@ struct StationStatus: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         stationId = try c.decodeFlexibleString(forKey: .stationId)
         numBikesAvailable = try c.decodeFlexibleIntIfPresent(forKey: .numBikesAvailable) ?? 0
+        numEbikesAvailable = try c.decodeFlexibleIntIfPresent(forKey: .numEbikesAvailable)
         numDocksAvailable = try c.decodeFlexibleIntIfPresent(forKey: .numDocksAvailable) ?? 0
         numDocksDisabled = try c.decodeFlexibleIntIfPresent(forKey: .numDocksDisabled)
         isInstalled = try c.decodeFlexibleBoolIfPresent(forKey: .isInstalled) ?? true

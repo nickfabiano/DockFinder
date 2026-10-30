@@ -26,6 +26,14 @@ final class LiveFeedTests: XCTestCase {
         XCTAssertGreaterThan(Double(docks.count), Double(information.count) * 0.8, "most stations should have a status")
         XCTAssertFalse(returnable.isEmpty, "some docks should be taking bikes")
 
+        // Find a bike shows classic bikes as all bikes minus e-bikes, so e-bikes must be part of the bike count.
+        let withEbikeCount = docks.filter { $0.ebikesAvailable != nil }
+        let moreEbikesThanBikes = withEbikeCount.filter { ($0.ebikesAvailable ?? 0) > $0.bikesAvailable }
+        print("Bikes: \(docks.reduce(0) { $0 + $1.bikesAvailable }) available, \(withEbikeCount.reduce(0) { $0 + ($1.ebikesAvailable ?? 0) }) e-bikes, "
+              + "\(withEbikeCount.count) stations with an e-bike count, \(moreEbikesThanBikes.count) with more e-bikes than bikes")
+        XCTAssertFalse(withEbikeCount.isEmpty, "Citi Bike's feed should count e-bikes")
+        XCTAssertTrue(moreEbikesThanBikes.isEmpty, "e-bikes should be counted in the bike count: \(moreEbikesThanBikes.prefix(3).map(\.name))")
+
         // Every station should sit in or around New York City.
         let outside = docks.filter { !(40.4...41.1).contains($0.coordinate.latitude) || !(-74.4 ... -73.6).contains($0.coordinate.longitude) }
         XCTAssertTrue(outside.isEmpty, "stations outside NYC: \(outside.prefix(3).map(\.name))")

@@ -5,6 +5,8 @@ keeps watching live dock status, and talks you through changes so you don't have
 
 ## What it does
 
+- **Find a bike.** The button at the start of the bar under the map lists the nearest docks with a bike to rent,
+  with classic and e-bike counts and an e-bike-only filter. Tap one for walking directions in Apple Maps.
 - **Picks the dock.** Search for a destination; the app pulls Citi Bike's live dock status and picks the
   open dock closest to it. If the closest docks are full, it says so and names the next closest one:
   "W 21 Street and 6 Avenue, the closest dock to your destination, is full. The next closest dock is …,
@@ -99,6 +101,7 @@ turn timing and arrival, plan screen messages).
 | `DockRider/Core/SpokenText.swift` | "W 21 St & 6 Ave" → "West 21 Street and 6 Avenue", distances, yes/no parsing |
 | `DockRider/Core/TurnByTurn.swift` | When to say each turn: a heads-up ~150 m before it, then "now" ~35 m before |
 | `DockRider/Core/ArrivalTracker.swift` | Arrival (two GPS fixes in a row at the dock) and noticing you docked somewhere else |
+| `DockRider/Core/BikeFinder.swift` | The nearest docks with a bike (or an e-bike) to rent, for Find a bike |
 | `DockRider/Core/BrokenDocks.swift` | Docks you said won't take your bike, and when Citi Bike's count takes over |
 | `DockRider/Core/FeedFreshness.swift` | When dock counts are too old to treat as live (no feed for 2 minutes) |
 | `DockRider/Core/PlanDockStatus.swift` | What the plan screen says with no dock to list: loading, none within 1.2 miles, or can't reach Citi Bike |

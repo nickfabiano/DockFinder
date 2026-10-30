@@ -192,6 +192,18 @@ final class RideSession {
         await refreshDocks()
     }
 
+    /// Checks the feed for Find a bike, which can open before a destination has loaded any docks.
+    func refreshBikes() async {
+        await refreshDocks()
+    }
+
+    /// Docks with a bike to rent near the rider, nearest first, or nil until there's a location fix.
+    func docksWithBikes(_ kind: BikeFinder.Kind) -> [BikeFinder.Pick]? {
+        guard let riderLocation else { return nil }
+        let rider = Coordinate(latitude: riderLocation.coordinate.latitude, longitude: riderLocation.coordinate.longitude)
+        return BikeFinder.nearest(docks: docks, to: rider, kind: kind)
+    }
+
     /// True while live dock status is being fetched.
     var isLoadingDocks: Bool { docksLoading > 0 }
 
