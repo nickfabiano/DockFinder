@@ -37,8 +37,9 @@ final class RideSmokeTests: XCTestCase {
         XCTAssertTrue(loaded, "live dock counts should load")
 
         // Save the destination as Home; a one-tap Home shortcut should appear above the list.
-        // The menu opens with an animation, so wait for its item, and tap again if the first tap was lost.
-        let saveMenu = app.buttons["Save this place"]
+        // Tap the menu's words (the row's own button can report the row's middle, outside the menu),
+        // wait for its item as it animates open, and tap again if the first tap was lost.
+        let saveMenu = app.staticTexts["Save this place"]
         let setHome = app.buttons["Set as Home"]
         saveMenu.tap()
         if !setHome.waitForExistence(timeout: 5) {

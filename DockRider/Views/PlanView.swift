@@ -234,7 +234,10 @@ private struct SavePlaceMenu: View {
                 }
             }
         } label: {
+            // Fill the row so a tap anywhere on it opens the menu, not just on the words.
             Label(title(for: slot), systemImage: slot == nil ? "star" : "star.fill")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
     }
 
