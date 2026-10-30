@@ -76,3 +76,22 @@ enum PreferencesStore {
         }
     }
 }
+
+/// Home, Work, favorites and recent destinations, kept on this phone only.
+enum SavedPlacesStore {
+    private static let key = "savedPlaces"
+
+    static func load() -> SavedPlaces {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let places = try? JSONDecoder().decode(SavedPlaces.self, from: data) else {
+            return SavedPlaces()
+        }
+        return places
+    }
+
+    static func save(_ places: SavedPlaces) {
+        if let data = try? JSONEncoder().encode(places) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}

@@ -9,6 +9,8 @@ struct PlanView: View {
     @State private var search = PlaceSearch()
     @State private var showSettings = false
     @State private var isSearching = false
+    /// Set while the rider is searching for a place to save as Home, Work or a favorite.
+    @State private var savingSlot: SavedPlaces.Slot?
     @State private var camera: MapCameraPosition = .userLocation(fallback: .region(PlaceSearch.nycRegion))
 
     var body: some View {
@@ -27,6 +29,13 @@ struct PlanView: View {
                     }
                 }
                 .mapStyle(.standard(pointsOfInterest: .excludingAll))
+
+                SavedPlacesBar { place in
+                    Task { await go(to: place) }
+                } startSaving: { slot in
+                    savingSlot = slot
+                    isSearching = true
+                }
 
                 List {
                     // Say before the ride that location is off or approximate, which rules out directions and arrival.
@@ -59,6 +68,7 @@ struct PlanView: View {
                         }
                     } else if let destination = session.destination {
                         Section("Docks near \(destination.name)") {
+                            SavePlaceMenu(destination: destination)
                             if let status = session.planDockStatus {
                                 if status.offersRetry {
                                     Button {
@@ -88,6 +98,17 @@ struct PlanView: View {
                             }
                         }
                     } else {
+                        if !session.places.unsavedRecents.isEmpty {
+                            Section("Recent") {
+                                ForEach(session.places.unsavedRecents, id: \.self) { place in
+                                    Button {
+                                        Task { await go(to: place) }
+                                    } label: {
+                                        Label(place.name, systemImage: "clock")
+                                    }
+                                }
+                            }
+                        }
                         Text("Search for where you're headed. You'll get directions to the open dock closest to it, updated live as docks fill and open.")
                             .foregroundStyle(.secondary)
                     }
@@ -108,7 +129,10 @@ struct PlanView: View {
             }
             .searchable(text: Binding(get: { search.query }, set: { search.update(query: $0) }),
                         isPresented: $isSearching,
-                        prompt: "Where are you riding to?")
+                        prompt: searchPrompt)
+            .onChange(of: isSearching) {
+                if !isSearching { savingSlot = nil }
+            }
             .navigationTitle("Dock Rider")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -121,13 +145,106 @@ struct PlanView: View {
         }
     }
 
+    private var searchPrompt: String {
+        switch savingSlot {
+        case .home: return "Search for your home address"
+        case .work: return "Search for your work address"
+        case .favorite, nil: return "Where are you riding to?"
+        }
+    }
+
     private func choose(_ result: MKLocalSearchCompletion) async {
         guard let destination = await search.resolve(result) else { return }
+        if let savingSlot {
+            session.savePlace(destination, as: savingSlot)
+        }
+        await go(to: destination)
+    }
+
+    private func go(to destination: Destination) async {
         search.update(query: "")
         isSearching = false // put the keyboard away so the map and docks show
         camera = .region(MKCoordinateRegion(center: destination.coordinate.cl,
                                             latitudinalMeters: 1_400, longitudinalMeters: 1_400))
         await session.setDestination(destination)
+    }
+}
+
+/// One-tap Home, Work and favorites under the map. An empty Home or Work offers to set it.
+private struct SavedPlacesBar: View {
+    @Environment(RideSession.self) private var session
+    var choose: (Destination) -> Void
+    var startSaving: (SavedPlaces.Slot) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                shortcut(session.places.home, slot: .home, title: "Home", icon: "house.fill")
+                shortcut(session.places.work, slot: .work, title: "Work", icon: "briefcase.fill")
+                ForEach(session.places.favorites, id: \.self) { place in
+                    Button { choose(place) } label: { Label(place.name, systemImage: "star.fill") }
+                        .contextMenu {
+                            Button("Remove from favorites", systemImage: "star.slash", role: .destructive) {
+                                session.removePlace(place)
+                            }
+                        }
+                }
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func shortcut(_ place: Destination?, slot: SavedPlaces.Slot, title: String, icon: String) -> some View {
+        if let place {
+            Button { choose(place) } label: { Label(title, systemImage: icon) }
+                .contextMenu {
+                    Button("Change \(title)", systemImage: "pencil") { startSaving(slot) }
+                    Button("Remove \(title)", systemImage: "trash", role: .destructive) { session.removePlace(place) }
+                }
+        } else {
+            Button { startSaving(slot) } label: { Label("Set \(title)", systemImage: "plus") }
+                .tint(.gray)
+        }
+    }
+}
+
+/// Saves the chosen destination as Home, Work or a favorite, and shows where it's saved.
+private struct SavePlaceMenu: View {
+    @Environment(RideSession.self) private var session
+    let destination: Destination
+
+    var body: some View {
+        let slot = session.places.slot(of: destination)
+        Menu {
+            if slot != .home {
+                Button("Set as Home", systemImage: "house") { session.savePlace(destination, as: .home) }
+            }
+            if slot != .work {
+                Button("Set as Work", systemImage: "briefcase") { session.savePlace(destination, as: .work) }
+            }
+            if slot != .favorite {
+                Button("Add to favorites", systemImage: "star") { session.savePlace(destination, as: .favorite) }
+            }
+            if slot != nil {
+                Button("Remove from saved places", systemImage: "trash", role: .destructive) {
+                    session.removePlace(destination)
+                }
+            }
+        } label: {
+            Label(title(for: slot), systemImage: slot == nil ? "star" : "star.fill")
+        }
+    }
+
+    private func title(for slot: SavedPlaces.Slot?) -> String {
+        switch slot {
+        case .home: return "Saved as Home"
+        case .work: return "Saved as Work"
+        case .favorite: return "In your favorites"
+        case nil: return "Save this place"
+        }
     }
 }
 

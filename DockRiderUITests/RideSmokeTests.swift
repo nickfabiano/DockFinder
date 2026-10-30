@@ -36,6 +36,12 @@ final class RideSmokeTests: XCTestCase {
         if !loaded { dumpScreen() }
         XCTAssertTrue(loaded, "live dock counts should load")
 
+        // Save the destination as Home; a one-tap Home shortcut should appear above the list.
+        app.buttons["Save this place"].tap()
+        app.buttons["Set as Home"].tap()
+        XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 5), "a Home shortcut should appear")
+        XCTAssertTrue(app.buttons["Saved as Home"].exists, "the destination should show it's saved as Home")
+
         app.buttons["Start ride"].tap()
 
         // Starting a ride asks for speech, microphone and notification permission.
