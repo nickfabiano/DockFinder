@@ -72,6 +72,19 @@ private struct TargetCard: View {
                     Text("\(SpokenText.walkTime(target.coordinate.distance(to: destination.coordinate))) to \(destination.name)")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
+                if session.canReportBroken {
+                    Button {
+                        Task { await session.reportBrokenDock() }
+                    } label: {
+                        Label("Dock broken", systemImage: "exclamationmark.triangle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.orange)
+                    .controlSize(.large)
+                    Text("Won't take your bike? Tap to go to the next closest dock.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 Text(session.errorMessage ?? "Finding the best open dock…")
                     .font(.headline)

@@ -361,6 +361,7 @@ final class GBFSDecodingTests: XCTestCase {
         let feed = try JSONDecoder().decode(GBFSFeed<GBFSStationList<StationStatus>>.self, from: Data(json.utf8))
         let station = try XCTUnwrap(feed.data.stations.first)
         XCTAssertEqual(station.numDocksAvailable, 12)
+        XCTAssertEqual(station.numDocksDisabled, 0)
         XCTAssertTrue(station.isInstalled)
         XCTAssertFalse(station.isReturning)
         XCTAssertEqual(feed.ttl, 5)
@@ -381,6 +382,7 @@ final class GBFSDecodingTests: XCTestCase {
         XCTAssertEqual(docks.first?.name, "W 21 St & 6 Ave")
         XCTAssertEqual(docks.first?.capacity, 55)
         XCTAssertTrue(docks.first?.acceptsReturns == true)
+        XCTAssertNil(docks.first?.disabledDocks, "a feed without a broken-dock count says nothing about it")
     }
 }
 

@@ -113,6 +113,25 @@ enum Announcements {
         return "I can't get directions yet. It's \(SpokenText.distance(dockMeters)) away."
     }
 
+    /// As the rider pulls up to a dock down to its last spots: where to go if it won't take the bike.
+    static func backupDock(target: Dock, backup: Dock) -> String {
+        let spots = target.openDocks == 1 ? "only 1 spot" : "only \(target.openDocks) spots"
+        let apart = SpokenText.distance(target.coordinate.distance(to: backup.coordinate))
+        return "\(SpokenText.stationName(target.name)) has \(spots). If it won't take your bike, tap Dock broken "
+            + "and I'll send you to \(SpokenText.stationName(backup.name)), \(apart) from there."
+    }
+
+    /// The rider tapped Dock broken at the target, and this is where they're going instead.
+    static func dockBroken(next: DockCandidate) -> String {
+        "Sorry about that. The next closest dock is \(SpokenText.stationName(next.dock.name)), "
+            + "\(SpokenText.distance(next.walkMeters)) from your destination, with \(SpokenText.spotsLeft(next.dock.openDocks)). Heading there."
+    }
+
+    /// The rider tapped Dock broken at the target, and no other dock near the destination is open.
+    static func dockBrokenNothingOpen(near place: String) -> String {
+        "Sorry about that. There are no other open docks near \(place) right now. I'll keep checking and tell you when one opens."
+    }
+
     /// The rider stopped at a different station and walked off, so the ride is over.
     static func dockedElsewhere(_ dock: Dock, walkMeters: Double) -> String {
         "Looks like you docked at \(SpokenText.stationName(dock.name)), so I've ended the ride. "

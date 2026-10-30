@@ -22,6 +22,11 @@ keeps watching live dock status, and talks you through changes so you don't have
   - Once you're within ~500 ft of your dock it stops offering "closer" switches, but still reroutes if the dock fills.
   - **Can't reach Citi Bike** for a couple of minutes: it says so once, marks the counts on screen as old and stops
     quoting them, then says "Dock updates are back." when they are.
+- **A dock that won't take your bike.** Pulling up to a dock down to its last 1–2 spots, it names a backup:
+  "… has only 1 spot. If it won't take your bike, tap Dock broken and I'll send you to …, 300 feet from there."
+  At the dock, the ride stays open until you walk off (about 200 ft) or tap Done, with a **Dock broken** button.
+  Tapping it sends you to the next closest open dock. For the rest of the ride the spots that dock showed don't
+  count, until Citi Bike flags a broken dock there or it shows no open spots; a spot that opens up later does count.
 - **Spoken status:** a short update every few minutes ("… has 6 open spots. It's 0.4 miles away."), a heads-up when
   your dock drops to its last couple of spots, and an arrival message with the walk to your destination.
 - **Works with your music.** Music keeps playing. When the app talks or listens, it lowers the music for a moment
@@ -92,6 +97,7 @@ turn timing and arrival, plan screen messages).
 | `DockRider/Core/SpokenText.swift` | "W 21 St & 6 Ave" → "West 21 Street and 6 Avenue", distances, yes/no parsing |
 | `DockRider/Core/TurnByTurn.swift` | When to say each turn: a heads-up ~150 m before it, then "now" ~35 m before |
 | `DockRider/Core/ArrivalTracker.swift` | Arrival (two GPS fixes in a row at the dock) and noticing you docked somewhere else |
+| `DockRider/Core/BrokenDocks.swift` | Docks you said won't take your bike, and when Citi Bike's count takes over |
 | `DockRider/Core/FeedFreshness.swift` | When dock counts are too old to treat as live (no feed for 2 minutes) |
 | `DockRider/Core/PlanDockStatus.swift` | What the plan screen says with no dock to list: loading, none within 1.2 miles, or can't reach Citi Bike |
 | `DockRider/Services/GBFSClient.swift` | Fetches station info (cached hourly) and status (every poll) |
