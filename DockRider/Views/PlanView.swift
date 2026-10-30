@@ -8,6 +8,7 @@ struct PlanView: View {
     @Environment(\.openURL) private var openURL
     @State private var search = PlaceSearch()
     @State private var showSettings = false
+    @State private var showFindBike = false
     @State private var isSearching = false
     /// Set while the rider is searching for a place to save as Home, Work or a favorite.
     @State private var savingSlot: SavedPlaces.Slot?
@@ -35,6 +36,8 @@ struct PlanView: View {
                 } startSaving: { slot in
                     savingSlot = slot
                     isSearching = true
+                } findBike: {
+                    showFindBike = true
                 }
 
                 List {
@@ -141,6 +144,10 @@ struct PlanView: View {
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showFindBike) {
+                FindBikeView()
+                    .presentationDetents([.medium, .large])
+            }
             .onAppear { session.prepare() }
         }
     }
@@ -170,15 +177,18 @@ struct PlanView: View {
     }
 }
 
-/// One-tap Home, Work and favorites under the map. An empty Home or Work offers to set it.
+/// Find a bike, then one-tap Home, Work and favorites under the map. An empty Home or Work offers to set it.
 private struct SavedPlacesBar: View {
     @Environment(RideSession.self) private var session
     var choose: (Destination) -> Void
     var startSaving: (SavedPlaces.Slot) -> Void
+    var findBike: () -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                Button(action: findBike) { Label("Find a bike", systemImage: "bicycle") }
+                    .buttonStyle(.borderedProminent)
                 shortcut(session.places.home, slot: .home, title: "Home", icon: "house.fill")
                 shortcut(session.places.work, slot: .work, title: "Work", icon: "briefcase.fill")
                 ForEach(session.places.favorites, id: \.self) { place in

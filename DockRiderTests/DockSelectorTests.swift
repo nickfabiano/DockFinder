@@ -362,6 +362,7 @@ final class GBFSDecodingTests: XCTestCase {
         let station = try XCTUnwrap(feed.data.stations.first)
         XCTAssertEqual(station.numDocksAvailable, 12)
         XCTAssertEqual(station.numDocksDisabled, 0)
+        XCTAssertEqual(station.numEbikesAvailable, 1)
         XCTAssertTrue(station.isInstalled)
         XCTAssertFalse(station.isReturning)
         XCTAssertEqual(feed.ttl, 5)
