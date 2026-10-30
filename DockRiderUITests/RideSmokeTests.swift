@@ -36,6 +36,26 @@ final class RideSmokeTests: XCTestCase {
         if !loaded { dumpScreen() }
         XCTAssertTrue(loaded, "live dock counts should load")
 
+        // Save the destination as Home; a one-tap Home shortcut should appear above the list.
+        // The list is still sliding into place after the search closes, so wait for the row to settle.
+        // Then tap near its start, on the star and words: the row's middle can fall outside the menu.
+        // Tap again if the menu doesn't open.
+        let saveRow = app.buttons["Save this place"].firstMatch
+        let setHome = app.buttons["Set as Home"]
+        XCTAssertTrue(saveRow.waitForExistence(timeout: 5), "the destination should offer Save this place")
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: saveRow)
+        _ = XCTWaiter.wait(for: [settled], timeout: 5)
+        for _ in 0..<2 where !setHome.exists {
+            saveRow.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+            _ = setHome.waitForExistence(timeout: 5)
+        }
+        let menuOpened = setHome.exists
+        if !menuOpened { dumpScreen() }
+        XCTAssertTrue(menuOpened, "the save menu should offer Set as Home")
+        setHome.tap()
+        XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 5), "a Home shortcut should appear")
+        XCTAssertTrue(app.buttons["Saved as Home"].exists, "the destination should show it's saved as Home")
+
         app.buttons["Start ride"].tap()
 
         // Starting a ride asks for speech, microphone and notification permission.

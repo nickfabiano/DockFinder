@@ -3,7 +3,7 @@ import MapKit
 import Observation
 import UIKit
 
-struct Destination: Equatable {
+struct Destination: Hashable, Codable {
     let name: String
     let coordinate: Coordinate
 }
@@ -75,6 +75,8 @@ final class RideSession {
     private(set) var routeError: String?
     private(set) var isMuted = false
     private(set) var preferences: DockPreferences
+    /// Home, Work, favorites and recent destinations.
+    private(set) var places: SavedPlaces
 
     @ObservationIgnored let location = LocationService()
     @ObservationIgnored let notifier = RerouteNotifier()
@@ -131,6 +133,7 @@ final class RideSession {
 
     init() {
         preferences = PreferencesStore.load()
+        places = SavedPlacesStore.load()
         voice.onSpoken = { [weak self] text in self?.appendLog(text) }
         location.onUpdate = { [weak self] fix in self?.handleLocation(fix) }
         location.onAuthorizationChange = { [weak self] _ in self?.locationAccessChanged() }
@@ -146,7 +149,24 @@ final class RideSession {
 
     func setDestination(_ destination: Destination) async {
         self.destination = destination
+        places.noteVisited(destination)
+        SavedPlacesStore.save(places)
         await refreshDocks()
+    }
+
+    func savePlace(_ place: Destination, as slot: SavedPlaces.Slot) {
+        places.save(place, as: slot)
+        SavedPlacesStore.save(places)
+    }
+
+    func removePlace(_ place: Destination) {
+        places.remove(place)
+        SavedPlacesStore.save(places)
+    }
+
+    func clearRecentPlaces() {
+        places.clearRecents()
+        SavedPlacesStore.save(places)
     }
 
     /// Checks the feed again from the planning screen, after a check failed. (During a ride the poll retries.)

@@ -45,6 +45,15 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button("Clear recent destinations", role: .destructive) { session.clearRecentPlaces() }
+                        .disabled(session.places.recents.isEmpty)
+                } header: {
+                    Text("Saved places")
+                } footer: {
+                    Text("Home, Work, favorites and recent destinations stay on this phone. To change or remove Home, Work or a favorite, touch and hold it on the main screen.")
+                }
+
+                Section {
                     Button("Reset to defaults") { session.updatePreferences(.default) }
                 }
             }
