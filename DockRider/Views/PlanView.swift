@@ -136,7 +136,7 @@ struct PlanView: View {
             .onChange(of: isSearching) {
                 if !isSearching { savingSlot = nil }
             }
-            .navigationTitle("Dock Rider")
+            .navigationTitle("Dock Finder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

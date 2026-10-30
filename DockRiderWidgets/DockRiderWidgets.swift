@@ -20,7 +20,7 @@ struct RideActivityWidget: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    OpenDockMark(size: 40)
+                    WienerMark(size: 40)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     OpenCount(state: state, size: 28)
@@ -40,13 +40,13 @@ struct RideActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                OpenDockMark(size: 22)
+                WienerMark(size: 22)
             } compactTrailing: {
                 OpenCount(state: state, size: 15, label: false)
             } minimal: {
                 OpenCount(state: state, size: 15, label: false)
             }
-            .keylineTint(OpenDockMark.lime)
+            .keylineTint(WienerMark.lime)
         }
     }
 }
@@ -57,7 +57,7 @@ private struct RideLockScreenView: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            OpenDockMark(size: 44)
+            WienerMark(size: 44)
             VStack(alignment: .leading, spacing: 3) {
                 Text(Wording.heading(state))
                     .font(.caption).foregroundStyle(.white.opacity(0.7))
@@ -95,14 +95,14 @@ private struct OpenCount: View {
         } else {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: size * 0.7, weight: .semibold))
-                .foregroundStyle(OpenDockMark.lime)
+                .foregroundStyle(WienerMark.lime)
         }
     }
 
     private func color(_ open: Int) -> Color {
         if state.countIsOld { return .gray }
         if state.dockUnavailable { return Palette.red }
-        return open <= 2 ? Palette.amber : OpenDockMark.lime
+        return open <= 2 ? Palette.amber : WienerMark.lime
     }
 }
 
@@ -133,7 +133,7 @@ private enum Wording {
             if state.dockUnavailable { return ("Can't take a bike right now", "exclamationmark.triangle.fill") }
             return state.nextTurn.map { ($0, "arrow.turn.up.right") }
         case .arrived:
-            return ("Dock broken? Open Dock Rider.", "exclamationmark.triangle")
+            return ("Dock broken? Open Dock Finder.", "exclamationmark.triangle")
         }
     }
 }

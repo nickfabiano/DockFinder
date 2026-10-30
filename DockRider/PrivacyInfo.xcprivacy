@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Apple's privacy manifest, checked on every upload to App Store Connect (TestFlight included).
-  Dock Rider tracks no one and collects nothing: location, voice and saved places stay on the phone.
+  Dock Finder tracks no one and collects nothing: location, voice and saved places stay on the phone.
   The one "required reason" API it uses is UserDefaults (saved places and reroute notices in
   RerouteNotifier), read and written only by the app itself, which is reason CA92.1.
 -->
