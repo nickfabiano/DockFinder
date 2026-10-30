@@ -51,6 +51,11 @@ final class RouteNavigator {
         route == nil ? nil : turns.firstInstruction()
     }
 
+    /// The next turn's words, e.g. "Turn right onto Broadway", for the Lock Screen.
+    var nextTurn: String? {
+        route == nil ? nil : turns.upcoming?.instructions
+    }
+
     /// True once a turn on this route has been called, which makes `firstInstruction` old news.
     var hasAnnouncedTurn: Bool { turns.hasAnnounced }
 

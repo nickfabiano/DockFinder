@@ -44,6 +44,18 @@ final class TurnByTurnTests: XCTestCase {
         XCTAssertNil(turns.update(rider: point(north: 700, east: 100), locale: metric))
     }
 
+    func testUpcomingTurnMovesOnOnceItIsCalled() {
+        var turns = TurnByTurn(steps: steps)
+        XCTAssertEqual(turns.upcoming?.instructions, "Turn right onto E 17th St")
+        XCTAssertNotNil(turns.update(rider: point(north: 260), locale: metric))
+        XCTAssertEqual(turns.upcoming?.instructions, "Turn right onto E 17th St", "a heads-up isn't the turn itself")
+        XCTAssertNotNil(turns.update(rider: point(north: 380), locale: metric))
+        XCTAssertEqual(turns.upcoming?.instructions, "Turn left onto Broadway")
+        _ = turns.update(rider: point(north: 400, east: 70), locale: metric)
+        _ = turns.update(rider: point(north: 680, east: 100), locale: metric)
+        XCTAssertNil(turns.upcoming, "nothing left after arriving")
+    }
+
     func testFirstInstructionGoesStaleOnceATurnIsCalled() {
         var turns = TurnByTurn(steps: steps)
         XCTAssertNil(turns.update(rider: point(north: 0), locale: metric))
@@ -176,6 +188,39 @@ final class ArrivalTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.update(fix(north: 560, speed: -1, at: 45), target: target, stations: stations), .stillRiding)
         XCTAssertFalse(tracker.mayHaveDocked)
         XCTAssertEqual(tracker.update(fix(north: 800, speed: -1, at: 100), target: target, stations: stations), .stillRiding)
+    }
+}
+
+final class LockScreenStateTests: XCTestCase {
+    typealias State = RideActivityAttributes.ContentState
+
+    func dock(open: Int, returning: Bool = true) -> Dock {
+        Dock(id: "x", name: "W 21 St & 6 Ave", coordinate: point(north: 0), capacity: 30, openDocks: open, bikesAvailable: 30 - open,
+             isInstalled: true, isReturning: returning, lastReported: nil)
+    }
+
+    func testHeadingShowsTheDockItsSpotsAndTheNextTurn() {
+        let state = State(phase: .riding, target: dock(open: 5), nextTurn: "Turn right onto Broadway", countIsOld: false)
+        XCTAssertEqual(state, State(stage: .heading, dockName: "W 21 St & 6 Ave", openDocks: 5, dockUnavailable: false,
+                                    nextTurn: "Turn right onto Broadway", countIsOld: false))
+    }
+
+    func testNoDockYetIsFinding() {
+        let state = State(phase: .riding, target: nil, nextTurn: nil, countIsOld: false)
+        XCTAssertEqual(state.stage, .finding)
+        XCTAssertNil(state.openDocks)
+    }
+
+    func testArrivedDropsTheTurn() {
+        let state = State(phase: .arrived, target: dock(open: 1), nextTurn: "Arrive at the destination", countIsOld: false)
+        XCTAssertEqual(state.stage, .arrived)
+        XCTAssertNil(state.nextTurn)
+    }
+
+    func testFullOrClosedDockAndOldCountsAreFlagged() {
+        XCTAssertTrue(State(phase: .riding, target: dock(open: 0), nextTurn: nil, countIsOld: false).dockUnavailable)
+        XCTAssertTrue(State(phase: .riding, target: dock(open: 4, returning: false), nextTurn: nil, countIsOld: false).dockUnavailable)
+        XCTAssertTrue(State(phase: .riding, target: dock(open: 4), nextTurn: nil, countIsOld: true).countIsOld)
     }
 }
 
