@@ -29,6 +29,8 @@ struct Dock: Identifiable, Equatable, Hashable {
     var isInstalled: Bool
     var isReturning: Bool
     var lastReported: Date?
+    /// Docks Citi Bike knows are broken, if the feed says.
+    var disabledDocks: Int? = nil
 
     /// True when a rider could end a trip here right now.
     var acceptsReturns: Bool { isInstalled && isReturning && openDocks > 0 }
@@ -46,7 +48,8 @@ struct Dock: Identifiable, Equatable, Hashable {
                 bikesAvailable: s.numBikesAvailable,
                 isInstalled: s.isInstalled,
                 isReturning: s.isReturning,
-                lastReported: s.lastReported
+                lastReported: s.lastReported,
+                disabledDocks: s.numDocksDisabled
             )
         }
     }

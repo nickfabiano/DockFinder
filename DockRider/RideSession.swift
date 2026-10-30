@@ -74,6 +74,9 @@ final class RideSession {
     /// Shown on the ride screen when directions to the target didn't load.
     private(set) var routeError: String?
     private(set) var isMuted = false
+    /// True at the target dock while the rider can still say it won't take the bike: until they walk off,
+    /// tap Done, or `arrivedWatchSeconds` pass.
+    private(set) var canReportBroken = false
     private(set) var preferences: DockPreferences
     /// Home, Work, favorites and recent destinations.
     private(set) var places: SavedPlaces
@@ -83,8 +86,16 @@ final class RideSession {
     @ObservationIgnored private let repository = DockRepository()
     @ObservationIgnored private let navigator = RouteNavigator()
     @ObservationIgnored private let voice = VoiceAssistant()
-    /// Observed so the planning screen updates when live dock status arrives.
+    /// Observed so the planning screen updates when live dock status arrives. These are the feed's docks
+    /// with the spots of docks the rider found broken taken off.
     private var docks: [Dock] = []
+    /// The docks exactly as the feed last gave them.
+    @ObservationIgnored private var feedDocks: [Dock] = []
+    @ObservationIgnored private var brokenDocks = BrokenDocks()
+    /// Ends the time at the dock if the rider never walks off or taps Done.
+    @ObservationIgnored private var arrivedWatch: Task<Void, Never>?
+    /// The target whose backup dock was named as the rider pulled up, so it's said once.
+    @ObservationIgnored private var backupNamedFor: String?
     /// Feed checks still running. A count, since a retry can overlap a check for a new destination.
     private var docksLoading = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -114,6 +125,12 @@ final class RideSession {
     static let routeRetrySeconds: TimeInterval = 15
     /// A forgotten ride ends itself so GPS doesn't run all day in the background.
     static let maxRideSeconds: TimeInterval = 3 * 60 * 60
+    /// How close to a target down to its last spots the rider is when the backup dock is named.
+    static let backupHeadsUpMeters: Double = 150
+    /// At the dock, walking this far off, or this much time passing, means the bike is docked:
+    /// Dock broken goes away and GPS stops.
+    static let leftDockMeters: Double = 60
+    static let arrivedWatchSeconds: TimeInterval = 10 * 60
 
     private enum PromptOutcome {
         case accepted
@@ -224,6 +241,11 @@ final class RideSession {
         lastAnnouncedCount = nil
         rideStartedAt = Date()
         arrival = ArrivalTracker()
+        brokenDocks = BrokenDocks()
+        backupNamedFor = nil
+        canReportBroken = false
+        arrivedWatch?.cancel()
+        arrivedWatch = nil
         routeError = nil
         spokenLocationAccess = nil
         location.startRide()
@@ -247,6 +269,10 @@ final class RideSession {
         pollTask = nil
         evaluationTask?.cancel()
         evaluationTask = nil
+        arrivedWatch?.cancel()
+        arrivedWatch = nil
+        canReportBroken = false
+        brokenDocks = BrokenDocks()
         pendingAnswer?.resolve(.declined)
         voice.stopAll()
         location.stop()
@@ -322,8 +348,14 @@ final class RideSession {
         evaluationTask = nil
         pendingAnswer?.resolve(.declined)
         voice.cancelQuestion() // no more questions this ride, and the mic stays off
-        location.stop()
         navigator.clear()
+        if dock == nil {
+            // GPS stays on while the rider is at the dock, to notice them walking off. Until then they can say it's broken.
+            canReportBroken = true
+            watchArrival()
+        } else {
+            location.stop()
+        }
         let walk = destination.map { docked.coordinate.distance(to: $0.coordinate) } ?? 0
         // An old count isn't worth quoting when the feed can't be reached.
         let spots = isFeedStale ? "" : " It has \(SpokenText.openDocks(docked.openDocks))."
@@ -333,6 +365,60 @@ final class RideSession {
         voice.say(sentence)
     }
 
+    private func watchArrival() {
+        arrivedWatch?.cancel()
+        arrivedWatch = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.arrivedWatchSeconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.finishArrival()
+        }
+    }
+
+    /// The bike is docked: no more Dock broken, and GPS goes off.
+    private func finishArrival() {
+        guard phase == .arrived, canReportBroken else { return }
+        canReportBroken = false
+        arrivedWatch?.cancel()
+        arrivedWatch = nil
+        location.stop()
+    }
+
+    /// The rider is at the target and it won't take the bike. Its spots stop counting for the rest of the ride,
+    /// and the ride goes on to the next closest open dock.
+    func reportBrokenDock() async {
+        guard phase == .arrived, canReportBroken, let broken = target, let destination else { return }
+        arrivedWatch?.cancel()
+        arrivedWatch = nil
+        canReportBroken = false
+        brokenDocks.report(broken)
+        docks = brokenDocks.apply(to: feedDocks)
+        phase = .riding
+        target = nil
+        route = nil
+        routeError = nil
+        declined = []
+        keptTarget = nil
+        watchedFullIds = []
+        announcedNoDock = false
+        // A fresh tracker, so walking the bike over to the next dock isn't mistaken for having docked here.
+        arrival = ArrivalTracker()
+        location.startRide()
+
+        await refreshDocks()
+        guard phase == .riding else { return } // ended while the feed loaded
+        noteFeedFreshness()
+        if let next = DockSelector(preferences: preferences)
+            .rankedCandidates(docks: docks, destination: destination.coordinate, excluding: [broken.id]).first {
+            await switchTarget(to: next, announcement: Announcements.dockBroken(next: next))
+        } else {
+            announcedNoDock = true
+            voice.say(Announcements.dockBrokenNothingOpen(near: destination.name))
+        }
+        guard phase == .riding else { return }
+        startEvaluation()
+        startPolling()
+    }
+
     // MARK: Dock data
 
     private func refreshDocks() async {
@@ -340,7 +426,8 @@ final class RideSession {
         defer { docksLoading -= 1 }
         do {
             let snapshot = try await repository.snapshot()
-            docks = snapshot.docks
+            feedDocks = snapshot.docks
+            docks = brokenDocks.apply(to: snapshot.docks)
             lastFeedUpdate = snapshot.fetchedAt
             errorMessage = nil
             if let destination {
@@ -589,11 +676,19 @@ final class RideSession {
 
     private func handleLocation(_ fix: CLLocation) {
         riderLocation = fix
+        if phase == .arrived, canReportBroken, let target {
+            if fix.distance(from: CLLocation(latitude: target.coordinate.latitude, longitude: target.coordinate.longitude)) > Self.leftDockMeters {
+                finishArrival()
+            }
+            return
+        }
         guard phase == .riding, let target else { return }
 
         let sample = ArrivalTracker.Fix(coordinate: Coordinate(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude),
                                         speed: fix.speed, time: fix.timestamp)
-        switch arrival.update(sample, target: target, stations: docks) {
+        // The rider can't have docked at a dock they said won't take the bike.
+        let stations = brokenDocks.reported.isEmpty ? docks : docks.filter { !brokenDocks.reported.contains($0.id) }
+        switch arrival.update(sample, target: target, stations: stations) {
         case .arrived:
             arrive()
             return
@@ -603,6 +698,7 @@ final class RideSession {
         case .stillRiding:
             break
         }
+        nameBackupIfNeeded(rider: fix, target: target)
 
         switch navigator.update(location: fix) {
         case .instruction(let text)?:
@@ -632,6 +728,18 @@ final class RideSession {
                 sayDirection("Directions are ready. \(first).")
             }
         }
+    }
+
+    /// As the rider pulls up to a target down to its last spots, names the next closest dock in case it won't take the bike.
+    private func nameBackupIfNeeded(rider fix: CLLocation, target: Dock) {
+        guard backupNamedFor != target.id, !isFeedStale, target.acceptsReturns,
+              target.openDocks <= preferences.lowDockThreshold, let destination,
+              fix.distance(from: CLLocation(latitude: target.coordinate.latitude, longitude: target.coordinate.longitude))
+                  <= Self.backupHeadsUpMeters else { return }
+        backupNamedFor = target.id
+        guard let backup = DockSelector(preferences: preferences)
+            .rankedCandidates(docks: docks, destination: destination.coordinate, excluding: [target.id]).first else { return }
+        voice.say(Announcements.backupDock(target: target, backup: backup.dock))
     }
 
     /// Speaks a turn instruction now, ahead of other speech, or not at all if it can't be said
