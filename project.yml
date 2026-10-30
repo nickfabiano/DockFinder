@@ -9,9 +9,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    # Your Team ID (README, "Run it on your iPhone", step 8). Left empty, the Team picked in
+    # Nick's Team ID (README, "Run it on your iPhone", step 8). Left empty, the Team picked in
     # Xcode's Signing tab is lost on every `xcodegen generate` and has to be picked again.
-    DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: "H4FWPGW447"
     CODE_SIGN_STYLE: Automatic
 targets:
   DockRider:
@@ -23,11 +23,15 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nickfabiano.dockfinder
         TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     info:
       path: DockRider/Info.plist
       properties:
         CFBundleDisplayName: Dock Rider
-        UILaunchScreen: {}
+        # Plain brand navy while the app starts, so the opening animation (LaunchView) picks up seamlessly.
+        UILaunchScreen:
+          UIColorName: BrandNavy
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
         # Keeps tracking docks, giving directions and talking while the screen is off

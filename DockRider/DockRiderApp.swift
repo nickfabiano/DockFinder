@@ -7,7 +7,7 @@ struct DockRiderApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
                 .environment(appDelegate.session)
         }
     }
@@ -23,6 +23,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         session.notifier.register()
         return true
+    }
+}
+
+/// The app, with the opening animation over it when it first appears.
+struct RootView: View {
+    @State private var showsLaunch = true
+
+    var body: some View {
+        ZStack {
+            ContentView()
+            if showsLaunch {
+                LaunchView {
+                    withAnimation(.easeOut(duration: 0.3)) { showsLaunch = false }
+                }
+                .transition(.opacity)
+                .zIndex(1)
+            }
+        }
     }
 }
 
