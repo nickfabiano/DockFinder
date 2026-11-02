@@ -33,6 +33,8 @@ targets:
       path: DockRider/Info.plist
       properties:
         CFBundleDisplayName: Dock Finder
+        # Only standard HTTPS, so uploads skip Apple's export-compliance question.
+        ITSAppUsesNonExemptEncryption: false
         # Plain brand navy while the app starts, so the opening animation (LaunchView) picks up seamlessly.
         UILaunchScreen:
           UIColorName: BrandNavy
